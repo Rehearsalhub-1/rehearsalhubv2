@@ -442,16 +442,6 @@ export const useUserStore = create<UserStore>((set, get) => ({
         const savedChurchId = await AsyncStorage.getItem('active_church_id').catch(() => null);
         let active = churches.find((c: any) => c.id === savedChurchId) || churches[0] || null;
         set({ userChurches: churches, currentChurch: active });
-        if (active) {
-          const { currentZone } = get();
-          const { setV2TenantScope } = require('../lib/apiClient');
-          setV2TenantScope({
-            zoneId: currentZone?.id || null,
-            zoneCode: currentZone?.invitationCode || null,
-            churchId: active.id,
-            scope: 'church',
-          });
-        }
       }
     } catch (e) {
       console.warn('[useUserStore] loadUserChurches error:', e);

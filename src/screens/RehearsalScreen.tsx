@@ -564,7 +564,7 @@ export default function RehearsalScreen({ navigation, route }: any) {
                 ? res
                 : (res?.data || res?.combined || []);
               if (!Array.isArray(pages)) pages = [];
-              pages = pages.filter((p: any) => p.scope !== 'subgroup' && !p.subGroupId);
+              pages = pages.filter((p: any) => p.scope !== 'subgroup' && !p.subGroupId && !p.groupId && !p.churchId);
               pages.sort((a: any, b: any) => {
                 if (a.category === 'ongoing' && b.category !== 'ongoing') return -1;
                 if (a.category !== 'ongoing' && b.category === 'ongoing') return 1;
@@ -659,23 +659,42 @@ export default function RehearsalScreen({ navigation, route }: any) {
               dbSongs = result.data;
               isSongsFetchSuccessful = true;
             }
-          } else if (selectedRehearsal.scope === 'subgroup' || selectedRehearsal.subGroupId || isSubgroupMode) {
-            const targetSgId = selectedRehearsal.subGroupId || selectedRehearsal.sub_group_id || route?.params?.subgroupId || currentChurch?.id;
-            const [primarySgRes, querySgRes] = await Promise.all([
-              targetSgId ? api.subgroups.getSongs(targetSgId).catch(() => null) : null,
-              targetSgId ? api.songs.getEndpoint(`/subgroups/songs?subGroupId=${encodeURIComponent(targetSgId)}`).catch(() => null) : null,
-            ]);
-            const sgData = (primarySgRes?.success && Array.isArray(primarySgRes.data))
-              ? primarySgRes.data
-              : (querySgRes?.success && Array.isArray(querySgRes.data))
-              ? querySgRes.data
-              : (Array.isArray(selectedRehearsal?.songs) ? selectedRehearsal.songs : []);
+          } else if (selectedRehearsal.scope === 'subgroup' || selectedRehearsal.subGroupId || selectedRehearsal.groupId || selectedRehearsal.churchId || isSubgroupMode) {
+            const targetSgId = selectedRehearsal.subGroupId || selectedRehearsal.sub_group_id || selectedRehearsal.groupId || selectedRehearsal.churchId || route?.params?.subgroupId || currentChurch?.id;
 
-            isSongsFetchSuccessful = true;
-            if (selectedRehearsal.songIds && selectedRehearsal.songIds.length > 0) {
-              dbSongs = sgData.filter((song: any) => selectedRehearsal.songIds.includes(song.id));
+            // 1. If this is a real program with an ID, fetch its program songs
+            let programSongsRes: any = null;
+            if (selectedRehearsal?.id && !String(selectedRehearsal.id).startsWith('church-')) {
+              programSongsRes = await api.songs.getEndpoint(
+                `/songs/praise-night?programId=${encodeURIComponent(selectedRehearsal.id)}`
+              ).catch(() => null);
+            }
+
+            if (programSongsRes?.success && Array.isArray(programSongsRes.data) && programSongsRes.data.length > 0) {
+              dbSongs = programSongsRes.data;
+              isSongsFetchSuccessful = true;
+            } else if (Array.isArray(selectedRehearsal.songs) && selectedRehearsal.songs.length > 0) {
+              dbSongs = selectedRehearsal.songs;
+              isSongsFetchSuccessful = true;
             } else {
-              dbSongs = sgData;
+              // 2. Fallback to church song library if no program songs
+              const [primarySgRes, querySgRes] = await Promise.all([
+                targetSgId ? api.subgroups.getSongs(targetSgId).catch(() => null) : null,
+                targetSgId ? api.songs.getEndpoint(`/subgroups/songs?subGroupId=${encodeURIComponent(targetSgId)}`).catch(() => null) : null,
+              ]);
+              const sgData = (primarySgRes?.success && Array.isArray(primarySgRes.data) && primarySgRes.data.length > 0)
+                ? primarySgRes.data
+                : (querySgRes?.success && Array.isArray(querySgRes.data) && querySgRes.data.length > 0)
+                ? querySgRes.data
+                : (Array.isArray(selectedRehearsal?.songs) ? selectedRehearsal.songs : []);
+
+              isSongsFetchSuccessful = true;
+              if (selectedRehearsal.songIds && selectedRehearsal.songIds.length > 0) {
+                const filtered = sgData.filter((song: any) => selectedRehearsal.songIds.includes(song.id));
+                dbSongs = filtered.length > 0 ? filtered : sgData;
+              } else {
+                dbSongs = sgData;
+              }
             }
           } else {
             const effectiveZone = resolvedZoneId ? `&zoneId=${encodeURIComponent(resolvedZoneId)}` : '';

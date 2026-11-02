@@ -101,11 +101,18 @@ function isSongForUserZone(
   song: any,
   userCtx: { zoneId: string | null; churchId: string | null; isHQ: boolean }
 ): boolean {
-  if (userCtx.isHQ) return true;
   if (!song || typeof song !== 'object') return false;
 
   const songZone = song.organizationId || song.zoneId || song.audioUrls?._liveZoneId || null;
-  const songChurch = song.groupId || song.subGroupId || song.audioUrls?._liveGroupId || null;
+  const songChurch = song.groupId || song.subGroupId || song.churchId || song.audioUrls?._liveGroupId || null;
+
+  // Strict Church Isolation: If song is scoped to a church, only show if caller is in that church
+  if (songChurch) {
+    if (!userCtx.churchId) return false;
+    return String(songChurch).trim().toLowerCase() === String(userCtx.churchId).trim().toLowerCase();
+  }
+
+  if (userCtx.isHQ) return true;
 
   // HQ global broadcast
   if (song.scope === 'global' || songZone === 'all' || songZone === 'global') {
@@ -117,15 +124,6 @@ function isSongForUserZone(
     const normSong = String(songZone).trim().toLowerCase();
     const normUser = String(userCtx.zoneId).trim().toLowerCase();
     if (normSong !== normUser && normSong !== 'all' && normSong !== 'global') {
-      return false;
-    }
-  }
-
-  // If user has a selected church and song has a target church, enforce strict equality
-  if (userCtx.churchId && songChurch) {
-    const normSongChurch = String(songChurch).trim().toLowerCase();
-    const normUserChurch = String(userCtx.churchId).trim().toLowerCase();
-    if (normSongChurch !== normUserChurch) {
       return false;
     }
   }
