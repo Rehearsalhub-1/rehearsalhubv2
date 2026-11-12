@@ -612,6 +612,8 @@ export default function HomeScreen({ navigation }: any) {
                       mode: 'subgroup', 
                       scope: 'subgroup', 
                       subgroupId: currentChurch?.id, 
+                      program: undefined,
+                      categoryFilter: undefined,
                       resetState: true 
                     });
                   } else if (item.id === 'links') {

@@ -234,10 +234,12 @@ async function request<T>(
   // ─────────────────────────────────────────────────────────────────────────
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
+  const cacheKey = `${scope.zoneId || 'global'}:${scope.churchId || 'none'}:${scope.scope || 'global'}:${path}`;
+
   // Send If-None-Match for GET requests that have a stored ETag AND cached body
   // Server returns 304 (0 bytes) if nothing changed — key for the thundering herd fix
-  if (method === 'GET' && shouldCachePath(path) && apiGetCache.has(path)) {
-    const storedEtag = etagStore.get(path);
+  if (method === 'GET' && shouldCachePath(path) && apiGetCache.has(cacheKey)) {
+    const storedEtag = etagStore.get(cacheKey);
     if (storedEtag) headers['If-None-Match'] = storedEtag;
   }
 
@@ -282,8 +284,8 @@ async function request<T>(
           } else {
             data = { success: retryRes.ok, data: null };
           }
-          if (method === 'GET' && data?.success !== false) {
-            apiGetCache.set(path, data);
+          if (method === 'GET' && data?.success !== false && shouldCachePath(path)) {
+            apiGetCache.set(cacheKey, { data, timestamp: Date.now() });
           }
           return data as T;
         }
@@ -301,7 +303,7 @@ async function request<T>(
 
     // Handle 304 Not Modified — return cached data, no body to parse
     if (res.status === 304 && method === 'GET') {
-      const cached = apiGetCache.get(path);
+      const cached = apiGetCache.get(cacheKey);
       if (cached) return cached.data as T;
       // No cache entry somehow — fall through to a full re-fetch next time
       return { success: true, data: [] } as T;
@@ -321,7 +323,7 @@ async function request<T>(
     // Store ETag for future conditional requests
     if (method === 'GET' && res.status === 200) {
       const etag = res.headers.get('ETag');
-      if (etag && shouldCachePath(path)) etagStore.set(path, etag);
+      if (etag && shouldCachePath(path)) etagStore.set(cacheKey, etag);
     }
 
     if (method !== 'GET') {
@@ -340,7 +342,7 @@ async function request<T>(
       // On any successful write mutation, immediately invalidate the GET cache
       apiGetCache.clear();
     } else if (json?.success !== false && json?.data !== undefined && shouldCachePath(path)) {
-      apiGetCache.set(path, { data: json, timestamp: Date.now() });
+      apiGetCache.set(cacheKey, { data: json, timestamp: Date.now() });
     }
     return json as T;
   } catch (netErr: any) {
@@ -349,8 +351,8 @@ async function request<T>(
     if (netErr?.name === 'AbortError') {
       throw new Error('Request timed out. The server took too long to respond. Please try again.');
     }
-    if (method === 'GET' && shouldCachePath(path) && apiGetCache.has(path)) {
-      const cached = apiGetCache.get(path);
+    if (method === 'GET' && shouldCachePath(path) && apiGetCache.has(cacheKey)) {
+      const cached = apiGetCache.get(cacheKey);
       if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
         console.warn(`[apiClient] Network drop detected. Serving cached response for ${path}`);
         return cached.data as T;

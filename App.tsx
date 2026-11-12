@@ -52,7 +52,6 @@ import { OfflineBanner } from './src/components/OfflineBanner';
 import { AppUpdateChecker } from './src/components/AppUpdateChecker';
 import { useUserStore } from './src/hooks/useUser';
 import { ThemeProvider, useTheme } from './src/context/ThemeContext';
-import SessionResumeBanner from './src/components/SessionResumeBanner';
 import { ensureCacheSchema } from './src/lib/ensureCacheSchema';
 import { debugSessionLog, flushDebugSessionLogs } from './src/lib/debugSessionLog';
 import { IncomingCallManager } from './src/lib/IncomingCallManager';
@@ -206,7 +205,6 @@ function AppContent({ initialRoute, splashFinished }: { initialRoute: 'Login' | 
         </NavigationContainer>
         <GlobalLiveSongWidget />
         <OfflineBanner />
-        <SessionResumeBanner />
         <AppUpdateChecker enabled={splashFinished} />
       </View>
     </SafeAreaProvider>

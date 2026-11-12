@@ -63,12 +63,10 @@ export default function ArchiveScreen({ navigation }: any) {
       }
       try {
         const resolvedZoneId = currentZone?.id || 'zone-001';
-        
-        const isHQ = isHQGroup(resolvedZoneId);
 
         let [categoriesResult, programsResult] = await Promise.all([
-          api.categories.getPage(isHQ ? undefined : resolvedZoneId).catch(() => null),
-          api.programs.getAll(isHQ ? undefined : resolvedZoneId).catch(() => null),
+          api.categories.getPage(resolvedZoneId).catch(() => null),
+          api.programs.getAll(resolvedZoneId).catch(() => null),
         ]);
 
 
@@ -87,6 +85,7 @@ export default function ArchiveScreen({ navigation }: any) {
             const catName = cleanStr(cat.name || cat.title || '');
 
             const progs = allPrograms.filter((p: any) => {
+              if (p.scope === 'subgroup' || p.subGroupId || p.groupId || p.churchId) return false;
               const isArchive = p.category === 'archive' || p.status === 'archive' || p.isArchived || p.status === 'published';
               const pCat = cleanStr(p.pageCategory || p.page_category || '');
               return (isArchive && pCat === catName) || (pCat === catName);

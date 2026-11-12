@@ -266,6 +266,13 @@ export const useUserStore = create<UserStore>((set, get) => ({
           const cached = await AsyncStorage.getItem(`user_context_cache_${localUserId}`);
           if (cached) {
             const { profile: cProfile, currentZone: cZone, userZones: cZones, currentChurch: cChurch, userChurches: cChurches } = JSON.parse(cached);
+            if (cZone) {
+              setV2TenantScope({
+                zoneId: cZone.id,
+                zoneCode: cZone.invitationCode || null,
+                scope: 'zone',
+              });
+            }
             set({
               user: { uid: localUserId, email: cProfile?.email || null },
               isAuthenticated: true,
@@ -414,18 +421,20 @@ export const useUserStore = create<UserStore>((set, get) => ({
     const { currentZone } = get();
     try {
       set({ currentChurch: church });
+      clearCache();
       const { setV2TenantScope } = require('../lib/apiClient');
       setV2TenantScope({
         zoneId: currentZone?.id || null,
         zoneCode: currentZone?.invitationCode || null,
         churchId: church?.id || null,
-        scope: church ? 'church' : 'zone',
+        scope: 'zone',
       });
       if (church?.id) {
         AsyncStorage.setItem('active_church_id', church.id).catch(() => {});
       } else {
         AsyncStorage.removeItem('active_church_id').catch(() => {});
       }
+      persistCache();
       return true;
     } catch (e) {
       console.error('[useUserStore] Failed to switch church:', e);

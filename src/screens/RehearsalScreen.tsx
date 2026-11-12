@@ -486,9 +486,11 @@ export default function RehearsalScreen({ navigation, route }: any) {
         let isRehearsalFetchSuccessful = true;
         const isSubgroupMode = route?.params?.mode === 'subgroup' || route?.params?.scope === 'subgroup' || Boolean(route?.params?.subgroupId);
 
+        const isProgramSubgroup = Boolean(program && (program.scope === 'subgroup' || program.subGroupId || program.groupId || program.churchId));
+
         if (selectedProgramOverride) {
           selectedRehearsal = selectedProgramOverride;
-        } else if (program) {
+        } else if (program && (!isSubgroupMode ? !isProgramSubgroup : isProgramSubgroup)) {
           selectedRehearsal = program;
         } else if (isSubgroupMode) {
           try {
@@ -1491,7 +1493,7 @@ export default function RehearsalScreen({ navigation, route }: any) {
               </View>
             ) : (
               <View style={[styles.emptyContainer, { paddingVertical: 40, alignItems: 'center' }]}>
-                <Ionicons name="sparkles-outline" size={48} color={theme.colors.accent} style={{ marginBottom: 12 }} />
+                <Ionicons name="musical-note-outline" size={48} color={theme.colors.accent} style={{ marginBottom: 12 }} />
                 <Text style={[styles.emptyText, { fontSize: 16, fontWeight: '700', color: theme.colors.textPrimary }]}>
                   {programTitle === 'No Ongoing Rehearsal' ? 'No Ongoing Rehearsal' : 'No Songs Available'}
                 </Text>
