@@ -16,6 +16,8 @@ export interface PlayerMoreAssetsModalProps {
   onClose: () => void;
   canViewHistory?: boolean;
   onOpenConductor?: () => void;
+  conductorDocUrl?: string | null;
+  onPreviewConductorDoc?: () => void;
   onOpenHistory?: () => void;
   onOpenSolfa?: () => void;
   isDownloadedOffline?: boolean;
@@ -32,6 +34,8 @@ export const PlayerMoreAssetsModal: React.FC<PlayerMoreAssetsModalProps> = ({
   onClose,
   canViewHistory = true,
   onOpenConductor,
+  conductorDocUrl,
+  onPreviewConductorDoc,
   onOpenHistory,
   onOpenSolfa,
   isDownloadedOffline = false,
@@ -150,7 +154,40 @@ export const PlayerMoreAssetsModal: React.FC<PlayerMoreAssetsModalProps> = ({
               <View style={styles.optionIconBox}>
                 <ConductorGuideIcon size={22} color={theme.colors.textPrimary} />
               </View>
-              <Text style={styles.optionItemText}>Conductor's Guide</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.optionItemText}>Conductor's Guide</Text>
+                {conductorDocUrl ? (
+                  <Text style={{ color: theme.colors.accent, fontSize: 11.5, fontWeight: '600', marginTop: 2 }}>
+                    Web document preview available
+                  </Text>
+                ) : null}
+              </View>
+              {conductorDocUrl && onPreviewConductorDoc ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    onClose();
+                    setTimeout(() => {
+                      onPreviewConductorDoc();
+                    }, 180);
+                  }}
+                  activeOpacity={0.85}
+                  style={{
+                    backgroundColor: theme.colors.accent,
+                    paddingHorizontal: 11,
+                    paddingVertical: 6,
+                    borderRadius: 12,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 4,
+                    marginRight: 8,
+                  }}
+                >
+                  <Ionicons name="document-text-outline" size={14} color="#FFFFFF" />
+                  <Text style={{ color: '#FFFFFF', fontSize: 11.5, fontWeight: '800' }}>
+                    Preview Doc
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
               <Ionicons name="chevron-forward" size={20} color={theme.colors.textMuted} />
             </TouchableOpacity>
           )}

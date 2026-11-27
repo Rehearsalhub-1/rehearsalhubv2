@@ -3,6 +3,7 @@ import { View, StyleSheet, LogBox, Alert, AppState } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import * as Sentry from '@sentry/react-native';
+import { Ionicons, MaterialCommunityIcons, Feather } from '@expo/vector-icons';
 import { enableScreens, enableFreeze } from 'react-native-screens';
 import { apiClient, clearTokens } from './src/lib/apiClient';
 import { disconnect as wsDisconnect } from './src/hooks/useWebSocket';
@@ -274,6 +275,13 @@ function App() {
   useEffect(() => {
     async function prepare() {
       try {
+        // Preload vector icon fonts with safe catch so dev server hiccups never throw unhandled rejections
+        Promise.all([
+          Ionicons.loadFont().catch(() => {}),
+          MaterialCommunityIcons.loadFont().catch(() => {}),
+          Feather.loadFont().catch(() => {}),
+        ]).catch(() => {});
+
         // Fast bootstrap: hydrates user session and decides route without blocking CPU
         const isLoggedIn = await useUserStore.getState().bootstrap();
         setInitialRoute(isLoggedIn ? 'Home' : 'Login');

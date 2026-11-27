@@ -65,6 +65,7 @@ import { ToastHUD, DoubleTapOverlay, PlayerProgressSlider } from '../components/
 import { PlayerControlsRow } from '../components/player/PlayerControlsRow';
 import { PlayerAnnotationFAB } from '../components/player/PlayerAnnotationFAB';
 import { LyricsIcon, NotesWithPenIcon, ConductorGuideIcon, ScheduleSIcon } from '../components/player/icons/PlayerCustomIcons';
+import { getConductorDocUrl, openConductorDocPreview } from '../utils/conductorDocPreview';
 
 // SPEED_OPTIONS and SLEEP_TIMER_OPTIONS live in their respective modal components.
 
@@ -201,7 +202,7 @@ export default function PlayerScreen({ route, navigation }: any) {
       AsyncStorage.setItem(
         `song_cache_${activeTrack.id}`,
         JSON.stringify({ ...activeTrack, _cachedAt: Date.now() })
-      ).catch(() => {});
+      ).catch(() => { });
       setIsHydratingSong(false);
       return;
     }
@@ -241,7 +242,7 @@ export default function PlayerScreen({ route, navigation }: any) {
               return;
             }
           }
-        } catch {}
+        } catch { }
       }
 
       // Only fetch from API if data is genuinely missing from both memory and offline cache
@@ -266,7 +267,7 @@ export default function PlayerScreen({ route, navigation }: any) {
           AsyncStorage.setItem(
             `song_cache_${activeTrack.id}`,
             JSON.stringify({ ...song, audioUrl: songAudioUrl, _cachedAt: Date.now() })
-          ).catch(() => {});
+          ).catch(() => { });
         }
       }).catch(err => {
         console.warn('[PlayerScreen] Failed to hydrate song (offline?):', err);
@@ -469,7 +470,7 @@ export default function PlayerScreen({ route, navigation }: any) {
         AsyncStorage.setItem(
           `song_cache_${merged.id}`,
           JSON.stringify({ ...merged, _cachedAt: Date.now() })
-        ).catch(() => {});
+        ).catch(() => { });
       }
 
       return merged;
@@ -493,7 +494,7 @@ export default function PlayerScreen({ route, navigation }: any) {
     if (isLightweightEvent && activeTrack?.id) {
       api.songs.getById(String(activeTrack.id)).then(res => {
         if (res?.success && res.data) applySongUpdate(res.data);
-      }).catch(() => {});
+      }).catch(() => { });
       return;
     }
     applySongUpdate(eventData);
@@ -1087,10 +1088,10 @@ export default function PlayerScreen({ route, navigation }: any) {
                 ...(isLight
                   ? {}
                   : {
-                      textShadowColor: theme.colors.accent || '#8B5CF6',
-                      textShadowOffset: { width: 0, height: 0 },
-                      textShadowRadius: 10,
-                    }),
+                    textShadowColor: theme.colors.accent || '#8B5CF6',
+                    textShadowOffset: { width: 0, height: 0 },
+                    textShadowRadius: 10,
+                  }),
               }
             ]}
           >
@@ -1493,7 +1494,23 @@ export default function PlayerScreen({ route, navigation }: any) {
         visible={showMoreAssetsModal}
         onClose={() => setShowMoreAssetsModal(false)}
         canViewHistory={!fromAllSongs || isHQ}
-        onOpenConductor={() => navigation.navigate('Conductor', { activeTrack, backgroundColor: '#8b5cf6' })}
+        onOpenConductor={() => {
+          const docUrl = getConductorDocUrl(activeTrack);
+          const hasTextGuide = Boolean(
+            (activeTrack?.conductorGuide && String(activeTrack.conductorGuide).trim()) ||
+            (isConductorGuideText(activeTrack?.solfa) && String(activeTrack.solfa).trim())
+          );
+          if (docUrl && !hasTextGuide) {
+            openConductorDocPreview(docUrl);
+          } else {
+            navigation.navigate('Conductor', { activeTrack, backgroundColor: '#8b5cf6' });
+          }
+        }}
+        conductorDocUrl={getConductorDocUrl(activeTrack)}
+        onPreviewConductorDoc={() => {
+          const docUrl = getConductorDocUrl(activeTrack);
+          if (docUrl) openConductorDocPreview(docUrl);
+        }}
         onOpenHistory={() => navigation.navigate('History', { activeTrack, backgroundColor: '#8b5cf6' })}
         onOpenSolfa={() => navigation.navigate('Solfa', { activeTrack, backgroundColor: '#8b5cf6' })}
         isDownloadedOffline={isDownloadedOffline}

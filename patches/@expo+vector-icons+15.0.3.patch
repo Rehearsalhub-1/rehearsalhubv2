@@ -1,0 +1,22 @@
+diff --git a/node_modules/@expo/vector-icons/build/createIconSet.js b/node_modules/@expo/vector-icons/build/createIconSet.js
+index 1111111..2222222 100644
+--- a/node_modules/@expo/vector-icons/build/createIconSet.js
++++ b/node_modules/@expo/vector-icons/build/createIconSet.js
+@@ -58,8 +58,12 @@ export default function (glyphMap, fontName, expoAssetId, fontStyle) {
+         async componentDidMount() {
+             this._mounted = true;
+             if (!this.state.fontIsLoaded) {
+-                await Font.loadAsync(font);
+-                /* eslint-disable react/no-did-mount-set-state */
+-                this._mounted && this.setState({ fontIsLoaded: true });
++                try {
++                    await Font.loadAsync(font);
++                    /* eslint-disable react/no-did-mount-set-state */
++                    this._mounted && this.setState({ fontIsLoaded: true });
++                } catch {
++                    // Ignore transient dev server asset download errors
++                }
+             }
+         }
+         componentWillUnmount() {
+

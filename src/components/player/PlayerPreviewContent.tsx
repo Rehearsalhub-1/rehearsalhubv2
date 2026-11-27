@@ -3,6 +3,7 @@ import { View, Text, TouchableOpacity, ScrollView, useWindowDimensions, Activity
 import { Ionicons } from '@expo/vector-icons';
 import RenderHtml from 'react-native-render-html';
 import { ExpandableText } from './ExpandableText';
+import { getConductorDocUrl, openConductorDocPreview } from '../../utils/conductorDocPreview';
 
 
 export interface PlayerPreviewContentProps {
@@ -48,6 +49,7 @@ export const PlayerPreviewContent: React.FC<PlayerPreviewContentProps> = ({
   const resolvedConductorGuide =
     activeTrack.conductorGuide ||
     (isConductorGuideText(activeTrack.solfa) ? activeTrack.solfa : '');
+  const conductorDocUrl = getConductorDocUrl(activeTrack);
   const resolvedSolfa = isConductorGuideText(activeTrack.solfa)
     ? ''
     : activeTrack.solfa || '';
@@ -186,35 +188,57 @@ export const PlayerPreviewContent: React.FC<PlayerPreviewContentProps> = ({
           }}
         >
           <View style={{ flex: 1 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-              <Text
-                style={{
-                  color: theme.colors.textSecondary,
-                  fontSize: 11,
-                  fontWeight: '800',
-                  textTransform: 'uppercase',
-                  letterSpacing: 1,
-                }}
-              >
-                Conductor preview
-              </Text>
-              {isFetching && conductorHtmlSource && (
-                <View style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 5,
-                  backgroundColor: 'rgba(139, 92, 246, 0.14)',
-                  paddingHorizontal: 8,
-                  paddingVertical: 3,
-                  borderRadius: 12,
-                  borderWidth: 1,
-                  borderColor: 'rgba(139, 92, 246, 0.25)',
-                }}>
-                  <ActivityIndicator size={10} color={theme.colors.accent} />
-                  <Text style={{ color: theme.colors.accent, fontSize: 10, fontWeight: '700', letterSpacing: 0.3 }}>
-                    Connecting...
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Text
+                  style={{
+                    color: theme.colors.textSecondary,
+                    fontSize: 11,
+                    fontWeight: '800',
+                    textTransform: 'uppercase',
+                    letterSpacing: 1,
+                  }}
+                >
+                  Conductor preview
+                </Text>
+                {isFetching && conductorHtmlSource && (
+                  <View style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 5,
+                    backgroundColor: 'rgba(139, 92, 246, 0.14)',
+                    paddingHorizontal: 8,
+                    paddingVertical: 3,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: 'rgba(139, 92, 246, 0.25)',
+                  }}>
+                    <ActivityIndicator size={10} color={theme.colors.accent} />
+                    <Text style={{ color: theme.colors.accent, fontSize: 10, fontWeight: '700', letterSpacing: 0.3 }}>
+                      Connecting...
+                    </Text>
+                  </View>
+                )}
+              </View>
+              {conductorDocUrl && (
+                <TouchableOpacity
+                  onPress={() => openConductorDocPreview(conductorDocUrl)}
+                  activeOpacity={0.85}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 5,
+                    backgroundColor: theme.colors.accent,
+                    paddingHorizontal: 11,
+                    paddingVertical: 5,
+                    borderRadius: 14,
+                  }}
+                >
+                  <Ionicons name="document-text-outline" size={13} color="#FFFFFF" />
+                  <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>
+                    Preview Doc
                   </Text>
-                </View>
+                </TouchableOpacity>
               )}
             </View>
             {conductorHtmlSource ? (
@@ -230,6 +254,35 @@ export const PlayerPreviewContent: React.FC<PlayerPreviewContentProps> = ({
                   tagsStyles={tagsStyles}
                 />
               </ScrollView>
+            ) : conductorDocUrl ? (
+              <View style={{ minHeight: emptyMinHeight, justifyContent: 'center' }}>
+                <TouchableOpacity
+                  onPress={() => openConductorDocPreview(conductorDocUrl)}
+                  activeOpacity={0.85}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 10,
+                    backgroundColor: 'rgba(139, 92, 246, 0.16)',
+                    borderWidth: 1,
+                    borderColor: 'rgba(139, 92, 246, 0.35)',
+                    paddingHorizontal: 14,
+                    paddingVertical: 12,
+                    borderRadius: 14,
+                  }}
+                >
+                  <Ionicons name="document-text" size={20} color={theme.colors.accent} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: theme.colors.textPrimary, fontSize: 13, fontWeight: '700' }}>
+                      Open Conductor's Guide Document
+                    </Text>
+                    <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 2 }}>
+                      Tap to view web document preview
+                    </Text>
+                  </View>
+                  <Ionicons name="open-outline" size={18} color={theme.colors.accent} />
+                </TouchableOpacity>
+              </View>
             ) : isFetching ? (
               <View style={{ minHeight: previewMinHeight, justifyContent: 'center', alignItems: 'center', flexDirection: 'row', gap: 8 }}>
                 <ActivityIndicator size="small" color={theme.colors.accent} />
