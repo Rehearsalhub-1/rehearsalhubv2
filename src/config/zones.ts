@@ -82,10 +82,6 @@ export function isBossZone(zoneId: string | undefined): boolean {
   return isHQGroup(zoneId);
 }
 
-export function usesFirebaseDatabase(_zoneId: string | undefined): boolean {
-  return false;
-}
-
 export function getZoneById(_id: string | undefined): Zone | undefined {
   return undefined;
 }
