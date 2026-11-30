@@ -2,7 +2,7 @@ diff --git a/node_modules/@expo/vector-icons/build/createIconSet.js b/node_modul
 index 1111111..2222222 100644
 --- a/node_modules/@expo/vector-icons/build/createIconSet.js
 +++ b/node_modules/@expo/vector-icons/build/createIconSet.js
-@@ -58,8 +58,12 @@ export default function (glyphMap, fontName, expoAssetId, fontStyle) {
+@@ -58,9 +58,13 @@ export default function (glyphMap, fontName, expoAssetId, fontStyle) {
          async componentDidMount() {
              this._mounted = true;
              if (!this.state.fontIsLoaded) {
