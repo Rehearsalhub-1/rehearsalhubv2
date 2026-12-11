@@ -42,7 +42,7 @@ import { SyncAvatar } from '../components/SyncAvatar';
 import { useTrackPlayer } from '../hooks/useTrackPlayer';
 import { useUserStore } from '../hooks/useUser';
 import { getStyles } from './ChatRoomStyles';
-import { sendPushNotification } from '../lib/notifications';
+import { sendPushNotification, dismissChatNotifications } from '../lib/notifications';
 import { useIsMounted } from '../hooks/useIsMounted';
 import * as Sentry from '@sentry/react-native';
 import { debugSessionLog } from '../lib/debugSessionLog';
@@ -229,10 +229,12 @@ export default function ChatRoomScreen({ route, navigation }: any) {
   useEffect(() => {
     const targetRoomId = incomingRoom?.id || effectiveRoomId;
     if (targetRoomId) {
+      dismissChatNotifications(targetRoomId);
       api.chats.getById(targetRoomId).then(res => {
         if (res?.success && res.data) {
           setRoom((prev: any) => ({ ...prev, ...res.data }));
         }
+        setIsLoadingDeepLink(false);
       }).catch(() => {
         // If room is direct and not found on backend yet, create it eagerly in background
         if (targetRoomId.includes('_')) {
@@ -246,11 +248,13 @@ export default function ChatRoomScreen({ route, navigation }: any) {
             if (createRes?.success && createRes.data) {
               setRoom((prev: any) => ({ ...prev, ...createRes.data }));
             }
-          }).catch(() => {});
+          }).catch(() => {}).finally(() => setIsLoadingDeepLink(false));
+        } else {
+          setIsLoadingDeepLink(false);
         }
       });
     }
-  }, [incomingRoom?.id, deepLinkRoomId]);
+  }, [incomingRoom?.id, deepLinkRoomId, chatId]);
 
   const { isSetupComplete } = useTrackPlayer();
   const currentUser = useUserStore(s => s.user);
@@ -318,50 +322,10 @@ export default function ChatRoomScreen({ route, navigation }: any) {
     );
   }
 
-  const notifyParticipants = async (text: string, type: 'new' | 'edit' | 'delete' = 'new') => {
-    try {
-
-      if (!currentUser || !room) {
-
-        return;
-      }
-      let otherParticipantIds: string[] = [];
-
-      if (room.participants && room.participants.length > 0) {
-        otherParticipantIds = room.participants.filter((id: string) => id !== currentUser.uid);
-      } else if (room.participantDetails) {
-        otherParticipantIds = Object.keys(room.participantDetails || {}).filter((id: string) => id !== currentUser.uid);
-      }
-
-      if (otherParticipantIds.length === 0) {
-
-        return;
-      }
-
-      const senderName = myName || 'Someone';
-      let title = '';
-      let body = '';
-
-      if (isGroup) {
-        const groupName = roomTitle || 'Group';
-        if (type === 'new') { title = groupName; body = `${senderName}: ${text}`; }
-        else if (type === 'edit') { title = groupName; body = `${senderName} edited: ${text}`; }
-        else if (type === 'delete') { title = groupName; body = `${senderName} deleted a message`; }
-      } else {
-        if (type === 'new') { title = senderName; body = text; }
-        else if (type === 'edit') { title = senderName; body = `Edited: ${text}`; }
-        else if (type === 'delete') { title = senderName; body = `Deleted a message`; }
-      }
-
-      await sendPushNotification(otherParticipantIds, title, body, {
-        screen: 'ChatRoom',
-        params: { room }
-      });
-
-    } catch (err) {
-      console.error('[notifyParticipants] Error:', err);
-    }
-  };
+  // Server-side POST /chats/:chatId/messages now dispatches WhatsApp-style push
+  // notifications for new messages (respecting per-chat mute/block settings without
+  // cluttering the main Bell Notifications inbox or firing pushes on edits/deletes).
+  const notifyParticipants = (_text: string, _type: 'new' | 'edit' | 'delete' = 'new') => {};
   const dispatchSendMessage = async (targetRoomId: string, payload: Record<string, any>) => {
     try {
       return await api.chats.sendMessage(targetRoomId, payload);

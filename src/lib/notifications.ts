@@ -1,7 +1,7 @@
 import * as Device from 'expo-device';
 import Constants from 'expo-constants';
 import { Platform, AppState } from 'react-native';
-import { navigate, navigateToPlayer } from '../navigation/navigationService';
+import { navigate, navigateToPlayer, navigateToChatRoom, getCurrentRoute } from '../navigation/navigationService';
 import { apiClient } from './apiClient';
 import { useUserStore } from '../hooks/useUser';
 import { useLiveSongStore } from '../stores/liveSongStore';
@@ -21,13 +21,36 @@ const isPushNotificationsSupported = !!Notifications && !isExpoGo;
 
 if (Notifications) {
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowAlert: true,
-      shouldPlaySound: true,
-      shouldSetBadge: true,
-      shouldShowBanner: true,
-      shouldShowList: true
-    }),
+    handleNotification: async (notification: any) => {
+      const data = (notification?.request?.content?.data || {}) as any;
+      const incomingChatId = String(data?.chatId || data?.roomId || data?.params?.room?.id || '');
+      if ((data?.type === 'chat' || data?.screen === 'ChatRoom') && incomingChatId) {
+        const currentRoute = getCurrentRoute();
+        if (currentRoute?.name === 'ChatRoom') {
+          const currentParams = (currentRoute.params || {}) as any;
+          const activeChatId = String(
+            currentParams?.room?.id || currentParams?.roomId || currentParams?.chatId || ''
+          );
+          if (activeChatId && activeChatId === incomingChatId) {
+            // WhatsApp-style suppression: user is already reading this exact conversation
+            return {
+              shouldShowAlert: false,
+              shouldPlaySound: false,
+              shouldSetBadge: false,
+              shouldShowBanner: false,
+              shouldShowList: false,
+            };
+          }
+        }
+      }
+      return {
+        shouldShowAlert: true,
+        shouldPlaySound: true,
+        shouldSetBadge: true,
+        shouldShowBanner: true,
+        shouldShowList: true,
+      };
+    },
   });
 }
 
@@ -51,6 +74,14 @@ async function registerForPushNotificationsAsync() {
       importance: Notifications.AndroidImportance.HIGH,
       vibrationPattern: [0, 200, 150, 200],
       lightColor: '#22c55e',
+    });
+
+    await Notifications.setNotificationChannelAsync('chat_messages', {
+      name: 'Chat Messages',
+      importance: Notifications.AndroidImportance.HIGH,
+      vibrationPattern: [0, 150, 100, 150],
+      lightColor: '#8b5cf6',
+      sound: 'default',
     });
   }
 
@@ -164,6 +195,35 @@ function handleNotificationResponse(response: any, options?: { isColdStart?: boo
       roomId: data.roomId || data.chatId || data.callId,
       notificationId: identifier,
     });
+  } else if (data?.type === 'chat' || data?.screen === 'ChatRoom') {
+    const targetChatId = String(
+      data?.chatId || data?.roomId || data?.params?.chatId || data?.params?.roomId || data?.params?.room?.id || ''
+    );
+    if (targetChatId) {
+      const isGroup = Boolean(
+        data?.chatType === 'group' || data?.params?.room?.isGroup || data?.params?.room?.type === 'group'
+      );
+      const roomTitle =
+        data?.params?.room?.title ||
+        data?.chatTitle ||
+        data?.senderName ||
+        (isGroup ? 'Group Chat' : 'Chat');
+      navigateToChatRoom({
+        chatId: targetChatId,
+        roomId: targetChatId,
+        room: {
+          ...(data?.params?.room || {}),
+          id: targetChatId,
+          title: roomTitle,
+          name: roomTitle,
+          type: isGroup ? 'group' : 'direct',
+          isGroup,
+          avatar: data?.params?.room?.avatar || (!isGroup ? data?.senderAvatar || null : null),
+        },
+      });
+    } else {
+      navigate('Chats', {});
+    }
   } else if (data?.screen) {
     navigate(data.screen, data.params || {});
   } else if (!options?.isColdStart) {
@@ -220,6 +280,24 @@ export function setupNotifications() {
   }
 
   return () => undefined;
+}
+
+export async function dismissChatNotifications(chatId?: string | null) {
+  if (!Notifications || !isPushNotificationsSupported || !chatId) return;
+  try {
+    if (typeof Notifications.getPresentedNotificationsAsync !== 'function') return;
+    const presented = await Notifications.getPresentedNotificationsAsync();
+    const target = String(chatId);
+    for (const item of presented || []) {
+      const data = (item?.request?.content?.data || {}) as any;
+      const itemChatId = String(data?.chatId || data?.roomId || data?.params?.room?.id || '');
+      if (itemChatId === target && item?.request?.identifier) {
+        await Notifications.dismissNotificationAsync(item.request.identifier).catch(() => {});
+      }
+    }
+  } catch {
+    // Non-blocking cleanup
+  }
 }
 
 export async function sendLocalNotification(title: string, message: string, data?: any) {

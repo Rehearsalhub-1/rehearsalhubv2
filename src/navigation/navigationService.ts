@@ -34,6 +34,30 @@ export function navigateToPlayer(params: any, retries = 60) {
   }
 }
 
+/**
+ * Navigate directly to a ChatRoom (e.g. from a WhatsApp-style push notification).
+ * If the user is already inside a *different* ChatRoom, replaces it cleanly so state
+ * resets to the target conversation; if already in that exact chat, no-op.
+ */
+export function navigateToChatRoom(params: any, retries = 60) {
+  if (navigationRef.isReady()) {
+    const currentRoute = navigationRef.getCurrentRoute();
+    const targetChatId = String(params?.chatId || params?.roomId || params?.room?.id || '');
+    if (currentRoute?.name === 'ChatRoom') {
+      const currentParams = (currentRoute.params || {}) as any;
+      const currentChatId = String(currentParams?.room?.id || currentParams?.roomId || currentParams?.chatId || '');
+      if (targetChatId && currentChatId && currentChatId === targetChatId) {
+        return;
+      }
+      navigationRef.dispatch(StackActions.replace('ChatRoom', params));
+    } else {
+      (navigationRef as any).navigate('ChatRoom', params);
+    }
+  } else if (retries > 0) {
+    setTimeout(() => navigateToChatRoom(params, retries - 1), 200);
+  }
+}
+
 export function reset(state: any) {
   if (navigationRef.isReady()) {
     navigationRef.reset(state);
