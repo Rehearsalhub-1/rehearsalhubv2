@@ -22,6 +22,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Image } from 'expo-image';
 import { useUserStore } from '../hooks/useUser';
 import { useFocusEffect } from '@react-navigation/native';
+import { useWebSocket } from '../hooks/useWebSocket';
 
 interface NotificationItem {
   id: string;
@@ -195,6 +196,10 @@ export default function NotificationsScreen({ route, navigation }: any) {
     }, [user?.uid, fetchNotifications])
   );
 
+  useWebSocket('notifications', user?.uid || '', () => {
+    fetchNotifications(true);
+  }, Boolean(user?.uid));
+
   const handleMarkAsRead = async (id: string) => {
     try {
       setNotifications(prev => prev.map(n => n.id === id ? { ...n, is_read: true } : n));
@@ -305,7 +310,7 @@ export default function NotificationsScreen({ route, navigation }: any) {
       if (selectedFilter === 'rehearsals') {
         const cat = (notif.category || '').toLowerCase();
         const title = (notif.title || '').toLowerCase();
-        return cat === 'rehearsal' || title.includes('rehearsal');
+        return cat === 'rehearsal' || cat === 'song' || title.includes('rehearsal') || title.includes('song');
       }
       if (selectedFilter === 'calls') {
         const cat = (notif.category || '').toLowerCase();

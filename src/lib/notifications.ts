@@ -1,9 +1,13 @@
 import * as Device from 'expo-device';
 import Constants from 'expo-constants';
 import { Platform, AppState } from 'react-native';
-import { navigate } from '../navigation/navigationService';
+import { navigate, navigateToPlayer } from '../navigation/navigationService';
 import { apiClient } from './apiClient';
 import { useUserStore } from '../hooks/useUser';
+import { useLiveSongStore } from '../stores/liveSongStore';
+
+const handledResponseIds = new Set<string>();
+let checkedColdStartResponse = false;
 
 let Notifications: any = null;
 try {
@@ -40,6 +44,13 @@ async function registerForPushNotificationsAsync() {
       importance: Notifications.AndroidImportance.MAX,
       vibrationPattern: [0, 250, 250, 250],
       lightColor: '#8b5cf6',
+    });
+
+    await Notifications.setNotificationChannelAsync('live_songs', {
+      name: 'Live Songs',
+      importance: Notifications.AndroidImportance.HIGH,
+      vibrationPattern: [0, 200, 150, 200],
+      lightColor: '#22c55e',
     });
   }
 
@@ -80,6 +91,86 @@ async function savePushToken(token: string) {
   }
 }
 
+function handleNotificationResponse(response: any, options?: { isColdStart?: boolean }) {
+  if (!response?.notification?.request) return;
+
+  const identifier = response.notification.request.identifier;
+  if (identifier) {
+    if (handledResponseIds.has(identifier)) return;
+    handledResponseIds.add(identifier);
+    if (handledResponseIds.size > 100) {
+      const oldest = handledResponseIds.values().next().value;
+      if (oldest) handledResponseIds.delete(oldest);
+    }
+  }
+
+  const data = (response.notification.request.content?.data || {}) as any;
+  const user = useUserStore.getState().user;
+  if (data?.zoneCode && user) {
+    apiClient.patch(`/profiles/${user.uid}`, { zone_code: data.zoneCode }).catch(console.error);
+  }
+
+  if (data?.type === 'live_song' && data?.songId) {
+    const songId = String(data.songId);
+    const liveStore = useLiveSongStore.getState();
+    const existingLive = liveStore.activeSongs.find((s) => String(s.id) === songId);
+    const userState = useUserStore.getState();
+    const targetZoneId =
+      data.zoneId ||
+      existingLive?.zoneId ||
+      existingLive?.organizationId ||
+      userState.currentZone?.id ||
+      userState.profile?.zoneId ||
+      null;
+
+    const activeTrack = existingLive || {
+      id: songId,
+      title: data.songTitle || 'Live Song',
+      programId: data.programId || null,
+      praiseNightId: data.programId || null,
+      program: data.programName || '',
+      programName: data.programName || '',
+      status: 'live',
+      isActive: true,
+      isLive: true,
+      zoneId: targetZoneId,
+      organizationId: targetZoneId,
+      groupId: data.churchId || null,
+    };
+
+    const queue = liveStore.activeSongs.length > 0 ? liveStore.activeSongs : [activeTrack];
+
+    // Keep the live widget & queue synced without blocking navigation
+    liveStore.fetchActiveSongs(targetZoneId || undefined).catch(() => {});
+
+    navigateToPlayer({
+      activeTrack,
+      zoneId: targetZoneId,
+      queue,
+      autoplay: false,
+      fromLive: true,
+      isLive: true,
+    });
+    return;
+  }
+
+  if (data?.screen === 'IncomingCall' || data?.type === 'call' || data?.callId) {
+    if (options?.isColdStart) return;
+    navigate('IncomingCall', {
+      callId: data.callId,
+      callType: data.callType || data.type || 'voice',
+      callerName: data.callerName || data.senderName || 'Incoming Call',
+      callerAvatar: data.callerAvatar || data.senderAvatar || '',
+      roomId: data.roomId || data.chatId || data.callId,
+      notificationId: identifier,
+    });
+  } else if (data?.screen) {
+    navigate(data.screen, data.params || {});
+  } else if (!options?.isColdStart) {
+    navigate('Notifications', {});
+  }
+}
+
 export function setupNotifications() {
   if (isPushNotificationsSupported) {
     registerForPushNotificationsAsync().then(token => {
@@ -104,27 +195,23 @@ export function setupNotifications() {
     });
 
     const responseListener = Notifications.addNotificationResponseReceivedListener((response: any) => {
-      const data = (response.notification.request.content.data || {}) as any;
-      const user = useUserStore.getState().user;
-      if (data?.zoneCode && user) {
-        apiClient.patch(`/profiles/${user.uid}`, { zone_code: data.zoneCode }).catch(console.error);
-      }
-
-      if (data?.screen === 'IncomingCall' || data?.type === 'call' || data?.callId) {
-        navigate('IncomingCall', {
-          callId: data.callId,
-          callType: data.callType || data.type || 'voice',
-          callerName: data.callerName || data.senderName || 'Incoming Call',
-          callerAvatar: data.callerAvatar || data.senderAvatar || '',
-          roomId: data.roomId || data.chatId || data.callId,
-          notificationId: response.notification.request.identifier,
-        });
-      } else if (data?.screen) {
-        navigate(data.screen, data.params || {});
-      } else {
-        navigate('Notifications', {});
-      }
+      handleNotificationResponse(response);
     });
+
+    // Handle cold-start notification taps when the app was previously closed
+    if (!checkedColdStartResponse && typeof Notifications.getLastNotificationResponseAsync === 'function') {
+      checkedColdStartResponse = true;
+      Notifications.getLastNotificationResponseAsync()
+        .then((lastResponse: any) => {
+          if (lastResponse) {
+            handleNotificationResponse(lastResponse, { isColdStart: true });
+            if (typeof Notifications.clearLastNotificationResponseAsync === 'function') {
+              Notifications.clearLastNotificationResponseAsync().catch(() => {});
+            }
+          }
+        })
+        .catch(() => {});
+    }
 
     return () => {
       notificationListener.remove();

@@ -46,38 +46,53 @@ export function optimizeAudio(url: string | null | undefined): string {
   return resolveMediaUrl(url);
 }
 
+export function isPlayableAudioUrl(val: unknown): val is string {
+  if (typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  if (!trimmed) return false;
+  return (
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('file://') ||
+    trimmed.startsWith('/')
+  );
+}
+
 /**
  * Resolves the primary playable audio URL for any song record,
- * scanning all known schema variants (audioUrl, audioFile, audioUrls.full, stems, etc.).
+ * scanning all known schema variants (audioUrl, audioFile, audioUrls.full, stems, etc.)
+ * and ignoring internal metadata flags like "unheard" or "zone-001".
  */
 export function resolveSongAudioUrl(song: any): string {
   if (!song) return '';
-  if (typeof song === 'string') return song;
+  if (typeof song === 'string') return isPlayableAudioUrl(song) ? song.trim() : '';
 
   const audioUrls = song.audioUrls || song.audio_urls || {};
-  const primary =
-    song.audioUrl ||
-    song.audio_url ||
-    song.audioFile ||
-    song.audio_file ||
-    song.url ||
-    audioUrls.full ||
-    audioUrls.main ||
-    audioUrls.master ||
-    audioUrls.lead ||
-    audioUrls.soprano ||
-    audioUrls.tenor ||
-    audioUrls.alto;
+  const candidates = [
+    song.audioUrl,
+    song.audio_url,
+    song.audioFile,
+    song.audio_file,
+    song.url,
+    audioUrls.full,
+    audioUrls.main,
+    audioUrls.master,
+    audioUrls.lead,
+    audioUrls.soprano,
+    audioUrls.tenor,
+    audioUrls.alto,
+  ];
 
-  if (typeof primary === 'string' && primary.trim().length > 0) {
+  const primary = candidates.find(isPlayableAudioUrl);
+  if (primary) {
     return primary.trim();
   }
 
   if (typeof audioUrls === 'object' && audioUrls !== null) {
-    const candidate = Object.values(audioUrls).find(
-      (u) => typeof u === 'string' && u.trim().length > 0
+    const candidate = Object.entries(audioUrls).find(
+      ([k, u]) => !k.startsWith('_') && isPlayableAudioUrl(u)
     );
-    if (candidate) return (candidate as string).trim();
+    if (candidate) return (candidate[1] as string).trim();
   }
 
   return '';

@@ -22,6 +22,7 @@ import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { setupNotifications } from '../lib/notifications';
+import { useWebSocket } from '../hooks/useWebSocket';
 import { SyncAvatar } from '../components/SyncAvatar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useUser, useUserStore, useZone, useChurch } from '../hooks/useUser';
@@ -257,17 +258,25 @@ export default function HomeScreen({ navigation }: any) {
     };
   }, []);
 
-  useEffect(() => {
+  const fetchUnreadNotifications = React.useCallback(() => {
     const uid = user?.uid;
-    if (!uid || !isFocused) return;
-
+    if (!uid) return;
     api.notifications.getAll().then(res => {
       if (res?.data && Array.isArray(res.data)) {
-        const unread = res.data.filter((n: any) => !n.is_read).length;
+        const unread = res.data.filter((n: any) => !n.is_read && !n.isRead).length;
         setUnreadCount(unread);
       }
     }).catch(() => {});
-  }, [user?.uid, isFocused]);
+  }, [user?.uid]);
+
+  useEffect(() => {
+    if (!user?.uid || !isFocused) return;
+    fetchUnreadNotifications();
+  }, [user?.uid, isFocused, fetchUnreadNotifications]);
+
+  useWebSocket('notifications', user?.uid || '', () => {
+    fetchUnreadNotifications();
+  }, Boolean(user?.uid));
 
   const openSidebar = () => {
     setIsSidebarOpen(true);

@@ -1,6 +1,6 @@
 import { useTheme } from '../context/ThemeContext';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { optimizeAudio, resolveSongAudioUrls } from '../lib/mediaUtils';
+import { optimizeAudio, resolveSongAudioUrl, resolveSongAudioUrls } from '../lib/mediaUtils';
 import {
   StyleSheet,
   View,
@@ -538,6 +538,8 @@ export default function PlayerScreen({ route, navigation }: any) {
   const {
     isPlaying,
     isLoading,
+    playbackError,
+    retryTrack,
     play,
     pause,
     togglePlayback,
@@ -1378,7 +1380,9 @@ export default function PlayerScreen({ route, navigation }: any) {
               onSkipPrevious={skipToPrevious}
               isLoading={isLoading}
               isPlaying={isPlaying}
-              hasAudio={!!activeTrack?.audioUrl}
+              hasAudio={Boolean(resolveSongAudioUrl(activeTrack))}
+              playbackError={playbackError}
+              onRetry={() => retryTrack(activeTrack)}
               onPlayPause={handlePlayPause}
               onSkipNext={skipToNext}
               repeatMode={repeatMode}

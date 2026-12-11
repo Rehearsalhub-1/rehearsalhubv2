@@ -50,6 +50,8 @@ export default function SubmitSongScreen({ navigation }: any) {
 
   const user = useUserStore(s => s.user);
   const profile = useUserStore(s => s.profile);
+  const currentZone = useUserStore(s => s.currentZone);
+  const currentChurch = useUserStore(s => s.currentChurch);
   const isProfileLoading = useUserStore(s => s.isProfileLoading);
   const hf = getHiddenFeatures(profile);
 
@@ -158,6 +160,8 @@ export default function SubmitSongScreen({ navigation }: any) {
         audioUrl = await uploadImageToCloudinary(audioFile.uri, 'raw');
       }
 
+      const resolvedZoneId = currentZone?.id || activeZone?.id || profile?.zoneId || undefined;
+      const resolvedChurchId = currentChurch?.id || undefined;
       const submissionData = {
         title: title.trim(),
         lyrics: lyrics.trim(),
@@ -166,6 +170,8 @@ export default function SubmitSongScreen({ navigation }: any) {
         key: songKey.trim(),
         notes: notes.trim(),
         audioUrl: audioUrl,
+        ...(resolvedZoneId ? { zoneId: resolvedZoneId } : {}),
+        ...(resolvedChurchId ? { churchId: resolvedChurchId } : {}),
         updatedAt: new Date().toISOString(),
       };
 

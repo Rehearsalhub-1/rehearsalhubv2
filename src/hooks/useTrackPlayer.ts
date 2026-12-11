@@ -91,7 +91,7 @@ const syncNativeQueue = async () => {
   try {
     const currentTrack = globalCurrentTrack;
     if (!currentTrack) return;
-    
+
     const rntpTracks = globalQueue
       .filter(t => !!t.audioUrl || (String(t.id) === String(currentTrack.id) && !!currentTrack.audioUrl))
       .map(t => {
@@ -99,35 +99,43 @@ const syncNativeQueue = async () => {
           return formatTrackForRNTP({ ...t, audioUrl: currentTrack.audioUrl });
         }
         return formatTrackForRNTP(t);
-      });
+      });
+
     const nativeQueue = await TrackPlayer.getQueue();
     let currentIdx = -1;
     const currentTrackIdx = await TrackPlayer.getCurrentTrack();
     if (currentTrackIdx !== null && currentTrackIdx !== undefined) {
       currentIdx = currentTrackIdx;
     }
-    
-    if (currentIdx === -1) return;
+
+    if (currentIdx === -1) return;
+
+
+
+
     const indicesToRemove = nativeQueue
       .map((_: any, i: any) => i)
       .filter((i: any) => i !== currentIdx)
       .sort((a: any, b: any) => b - a);
-      
+
     if (indicesToRemove.length > 0) {
       try {
         await TrackPlayer.remove(indicesToRemove);
-      } catch(e) {
+      } catch (e) {
         console.warn('Failed to remove tracks', e);
       }
-    }
+    }
+
     const newIdx = rntpTracks.findIndex(t => String(t.id) === String(currentTrack.id));
     if (newIdx === -1) return;
 
     const beforeTracks = rntpTracks.slice(0, newIdx);
-    const afterTracks = rntpTracks.slice(newIdx + 1);
+    const afterTracks = rntpTracks.slice(newIdx + 1);
+
     if (afterTracks.length > 0) {
       await TrackPlayer.add(afterTracks);
-    }
+    }
+
     if (beforeTracks.length > 0) {
       await TrackPlayer.add(beforeTracks, 0);
     }
@@ -139,7 +147,19 @@ let globalRepeatMode: 'off' | 'track' | 'playlist' = 'off';
 let globalPlaybackRate = 1.0;
 let globalIsLoading = false;
 let globalIsFetching = false;
+let globalPlaybackError: string | null = null;
 let lastQueueEndedHandledTime = 0;
+
+const isPlayableUrl = (url: unknown): url is string => {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  return (
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('file://') ||
+    trimmed.startsWith('/')
+  );
+};
 let globalABLoop: { start: number | null; end: number | null; active: boolean } = {
   start: null,
   end: null,
@@ -152,10 +172,12 @@ const notifySubscribers = () => {
 };
 
 const formatTrackForRNTP = (track: any): Track => {
-  let imageUri = '';
+  let imageUri = '';
+
   if (track.imageUrl && typeof track.imageUrl === 'string') {
     imageUri = track.imageUrl;
-  }
+  }
+
   else if (track.image) {
     try {
       if (typeof track.image === 'number') {
@@ -246,14 +268,16 @@ export const useTrackPlayer = () => {
             msg.includes('already been initialized') ||
             msg.includes('already initialized') ||
             msg.includes('SimpleCache')
-          ) {
+          ) {
+
           } else {
             throw e;
           }
         }
-        
+
         try {
-          await TrackPlayer.updateOptions({
+          await TrackPlayer.updateOptions({
+
             icon: require('../../assets/icon.png'),
             capabilities: [
               Capability.Play,
@@ -269,7 +293,8 @@ export const useTrackPlayer = () => {
               Capability.SkipToNext,
               Capability.SkipToPrevious,
               Capability.Stop,
-            ],
+            ],
+
             compactCapabilities: [
               Capability.SkipToPrevious,
               Capability.Play,
@@ -279,14 +304,14 @@ export const useTrackPlayer = () => {
             progressUpdateEventInterval: 0.5,  // update every 500ms for smooth slider
           });
 
-        isPlayerSetup = true;
-        (global as any).isPlayerSetup = true;
+          isPlayerSetup = true;
+          (global as any).isPlayerSetup = true;
         } catch (e) {
           console.error("Failed to update options:", e);
         }
       })();
       (global as any).setupPromise = setupPromise;
-      
+
       try {
         await setupPromise;
         if (!unmounted) notifySubscribers();
@@ -303,11 +328,21 @@ export const useTrackPlayer = () => {
   }, []);
 
   useTrackPlayerEvents([
-    Event.PlaybackState, 
+    Event.PlaybackState,
+    Event.PlaybackError,
     Event.PlaybackTrackChanged,
     Event.PlaybackQueueEnded
   ].filter(Boolean), async (event: any) => {
     if ((global as any).isChatAudio) return;
+
+    if (event.type === Event.PlaybackError) {
+      globalIsPlaying = false;
+      globalIsLoading = false;
+      globalIsFetching = false;
+      globalPlaybackError = 'Audio failed to load. Tap to retry.';
+      notifySubscribers();
+      return;
+    }
 
     if (event.type === Event.PlaybackState) {
       try {
@@ -317,6 +352,7 @@ export const useTrackPlayer = () => {
         if (parsedState === State.Playing || parsedState === 'playing') {
           globalIsPlaying = true;
           globalIsLoading = false;
+          globalPlaybackError = null;
         } else if (
           parsedState === State.Buffering ||
           parsedState === State.Connecting ||
@@ -341,7 +377,7 @@ export const useTrackPlayer = () => {
           try {
             let idx: any = null;
             idx = await TrackPlayer.getCurrentTrack();
-            
+
             if (idx !== undefined && idx !== null && globalQueue.length > 0) {
               let t: any = null;
               if (typeof idx === 'string') {
@@ -375,7 +411,8 @@ export const useTrackPlayer = () => {
         let newTrackObj: any = null;
         if ('nextTrack' in event && event.nextTrack !== undefined && event.nextTrack !== null) {
           newTrackObj = await TrackPlayer.getTrack(event.nextTrack as number);
-        }
+        }
+
         if (!newTrackObj) {
           const currentIdx = await TrackPlayer.getCurrentTrack();
           if (currentIdx !== null && currentIdx !== undefined) {
@@ -383,9 +420,10 @@ export const useTrackPlayer = () => {
           }
         }
 
-        if (newTrackObj) {
+        if (newTrackObj) {
+
           const fullTrack = globalQueue.find(t => String(t.id) === String(newTrackObj.id)) || newTrackObj.originalTrack || newTrackObj;
-          
+
           if (fullTrack) {
             globalCurrentTrack = fullTrack;
             const idx = globalQueue.findIndex(t => String(t.id) === String(fullTrack.id));
@@ -410,7 +448,7 @@ export const useTrackPlayer = () => {
             await TrackPlayer.play();
             globalIsPlaying = true;
             notifySubscribers();
-          } catch {}
+          } catch { }
         }, 200);
       } else if (globalRepeatMode === 'playlist') {
         const nextIndex = globalQueueIndex + 1;
@@ -434,7 +472,8 @@ export const useTrackPlayer = () => {
   const play = useCallback(async (track?: any, queue?: any[], autoplay: boolean = true) => {
     if (queue && queue.length > 0) {
       globalOriginalQueue = queue;
-      if (globalIsShuffle) {
+      if (globalIsShuffle) {
+
         const rest = queue.filter(t => String(t.id) !== String(track?.id));
         globalQueue = track ? [track, ...shuffleArray(rest)] : shuffleArray(queue);
         globalQueueIndex = track ? 0 : -1;
@@ -445,7 +484,8 @@ export const useTrackPlayer = () => {
           if (idx !== -1) globalQueueIndex = idx;
         }
       }
-    } else {
+    } else {
+
       if (track && globalQueue.length > 0) {
         const idx = globalQueue.findIndex(t => String(t.id) === String(track.id));
         if (idx !== -1) globalQueueIndex = idx;
@@ -478,15 +518,17 @@ export const useTrackPlayer = () => {
       if (setupPromise) {
         await setupPromise;
       }
-      
+
       if (track) {
         globalIsFetching = true;
-        globalIsLoading = true;
+        globalIsLoading = autoplay;
+        globalPlaybackError = null;
         notifySubscribers();
 
-        const hasAudio = !!track.audioUrl;
+        const hasAudio = isPlayableUrl(track.audioUrl);
 
-        if (!hasAudio) {
+        if (!hasAudio) {
+
           await TrackPlayer.reset();
           globalCurrentTrack = track;
           globalIsSimulating = false;
@@ -494,12 +536,14 @@ export const useTrackPlayer = () => {
           globalIsPlaying = false;
           globalIsLoading = false;
           globalIsFetching = false;
+          globalPlaybackError = null;
           notifySubscribers();
           if (autoplay) Alert.alert('No Audio', 'There is no audio file uploaded for this song.');
           return;
         }
 
-        globalIsSimulating = false;
+        globalIsSimulating = false;
+
         const currentAudio = globalCurrentTrack?.audioUrl || globalCurrentTrack?.url || globalCurrentTrack?.audioFile;
         const incomingAudio = track.audioUrl || track.url || track.audioFile;
         const isSameAudio = Boolean(currentAudio && incomingAudio && currentAudio === incomingAudio);
@@ -509,7 +553,7 @@ export const useTrackPlayer = () => {
           globalIsLoading = false;
           globalIsFetching = false;
           notifySubscribers();
-          
+
           if (autoplay) {
             setWasPlayingIntentionally(true);
             await TrackPlayer.play();
@@ -522,24 +566,30 @@ export const useTrackPlayer = () => {
             notifySubscribers();
           }
           return; // Skip reset and adding!
-        }
+        }
+
+
         await TrackPlayer.reset();
 
-        if (globalQueue.length > 1) {
+        if (globalQueue.length > 1) {
+
           const rntpTracks = globalQueue
             .filter(t => !!t.audioUrl || (String(t.id) === String(track.id) && !!track.audioUrl)) // include if it's the target track with a custom audioUrl
             .map(t => {
-              if (String(t.id) === String(track.id)) {
+              if (String(t.id) === String(track.id)) {
+
                 return formatTrackForRNTP({ ...t, audioUrl: track.audioUrl });
               }
               return formatTrackForRNTP(t);
             });
-          await TrackPlayer.add(rntpTracks);
+          await TrackPlayer.add(rntpTracks);
+
           const rntpIndex = rntpTracks.findIndex(t => String(t.id) === String(track.id));
           if (rntpIndex > 0) {
             await TrackPlayer.skip(rntpIndex);
           }
-        } else {
+        } else {
+
           const rntpTrack = formatTrackForRNTP(track);
           await TrackPlayer.add([rntpTrack]);
         }
@@ -556,15 +606,17 @@ export const useTrackPlayer = () => {
           if (globalPlaybackRate !== 1.0) {
             try {
               await TrackPlayer.setRate(globalPlaybackRate);
-            } catch (e) {}
+            } catch (e) { }
           }
         }
       }
 
       if (autoplay) {
         setWasPlayingIntentionally(true);
+        globalIsLoading = true;
+        globalPlaybackError = null;
+        notifySubscribers();
         await TrackPlayer.play();
-        globalIsPlaying = true;
       } else {
         setWasPlayingIntentionally(false);
         await TrackPlayer.pause();
@@ -574,15 +626,20 @@ export const useTrackPlayer = () => {
       globalIsFetching = false;
       try {
         const pState = await TrackPlayer.getState();
-        if (pState === State.Playing || pState === State.Ready || pState === State.Paused) {
+        if (pState === State.Playing || pState === 'playing') {
+          globalIsPlaying = true;
           globalIsLoading = false;
+        } else if (pState === State.Ready || pState === State.Paused || pState === 'ready' || pState === 'paused') {
+          if (!autoplay) globalIsLoading = false;
         }
-      } catch(e) {}
-      
+      } catch (e) { }
+
       notifySubscribers();
     } catch (error) {
+      globalIsPlaying = false;
       globalIsLoading = false;
       globalIsFetching = false;
+      globalPlaybackError = 'Audio failed to load. Tap to retry.';
       notifySubscribers();
       console.error('Failed to play track:', error);
     }
@@ -623,15 +680,29 @@ export const useTrackPlayer = () => {
     }
   }, []);
 
+  const retryTrack = useCallback(async (overrideTrack?: any) => {
+    const target = overrideTrack || globalCurrentTrack;
+    if (!target || !isPlayableUrl(target.audioUrl)) return;
+    globalPlaybackError = null;
+    // Clear cached current track so play() performs a fresh reset + reload
+    globalCurrentTrack = null;
+    await play(target, undefined, true);
+  }, [play]);
+
   const togglePlayback = useCallback(async () => {
-    if (globalIsPlaying) {
+    if (globalPlaybackError && globalCurrentTrack) {
+      await retryTrack(globalCurrentTrack);
+      return;
+    }
+    if (globalIsPlaying || globalIsLoading) {
       await pause();
     } else {
-      globalIsPlaying = true;
+      globalIsLoading = true;
+      globalPlaybackError = null;
       notifySubscribers();
       await play();
     }
-  }, [play, pause]);
+  }, [play, pause, retryTrack]);
 
   const seekTo = useCallback(async (value: number) => {
     if (isExpoGo || globalIsSimulating) {
@@ -668,12 +739,12 @@ export const useTrackPlayer = () => {
           await TrackPlayer.skipToNext();
         } catch (e) {
           if (globalRepeatMode === 'playlist') {
-            try { await TrackPlayer.skip(0); } catch {}
+            try { await TrackPlayer.skip(0); } catch { }
           } else {
-            try { 
+            try {
               await TrackPlayer.seekTo(0);
               await TrackPlayer.pause();
-            } catch {}
+            } catch { }
           }
         }
       } else {
@@ -703,9 +774,9 @@ export const useTrackPlayer = () => {
           await TrackPlayer.skipToPrevious();
         } catch (e) {
           if (globalRepeatMode === 'playlist') {
-            try { await TrackPlayer.skip((await TrackPlayer.getQueue()).length - 1); } catch {}
+            try { await TrackPlayer.skip((await TrackPlayer.getQueue()).length - 1); } catch { }
           } else {
-            try { await TrackPlayer.seekTo(0); } catch {}
+            try { await TrackPlayer.seekTo(0); } catch { }
           }
         }
       } else {
@@ -764,7 +835,7 @@ export const useTrackPlayer = () => {
 
   const toggleRepeat = useCallback(() => {
     globalRepeatMode = globalRepeatMode === 'off' ? 'playlist' : globalRepeatMode === 'playlist' ? 'track' : 'off';
-    
+
     if (!isExpoGo) {
       (async () => {
         try {
@@ -777,7 +848,7 @@ export const useTrackPlayer = () => {
         }
       })();
     }
-    
+
     notifySubscribers();
   }, []);
 
@@ -854,13 +925,15 @@ export const useTrackPlayer = () => {
   }, []);
 
   const isActuallyPlaying = globalIsPlaying;
-  
+
   const isLoading = globalIsLoading;
 
   return {
     isSetupComplete: isPlayerSetup,
     isPlaying: isActuallyPlaying,
     isLoading: isLoading,
+    playbackError: globalPlaybackError,
+    retryTrack,
     currentTrack: globalCurrentTrack,
     queue: globalQueue,
     queueIndex: globalQueueIndex,
@@ -922,8 +995,8 @@ export const useTrackPlayerProgress = (interval = 200) => {
           if (posMs >= globalABLoop.end && !isSeekingLoop) {
             isSeekingLoop = true;
             // globalABLoop.start is in ms; seekTo expects seconds
-            await TrackPlayer.seekTo(globalABLoop.start / 1000).catch(() => {});
-            await TrackPlayer.play().catch(() => {});
+            await TrackPlayer.seekTo(globalABLoop.start / 1000).catch(() => { });
+            await TrackPlayer.play().catch(() => { });
             setTimeout(() => { isSeekingLoop = false; }, 250);
             if (mounted) {
               // Store in seconds so the return below can multiply back to ms
@@ -936,7 +1009,7 @@ export const useTrackPlayerProgress = (interval = 200) => {
         if (mounted) {
           setProgress({ position: posSec, duration: durSec });
         }
-      } catch (e) {}
+      } catch (e) { }
     };
     const timer = setInterval(poll, interval);
     return () => {
