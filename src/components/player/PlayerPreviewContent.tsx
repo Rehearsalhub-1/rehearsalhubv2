@@ -134,11 +134,13 @@ export const PlayerPreviewContent: React.FC<PlayerPreviewContentProps> = ({
             </View>
             {lyricsHtmlSource ? (
               <ScrollView
+                key={`lyrics-${activeTrack.id}`}
                 nestedScrollEnabled
                 style={{ maxHeight: previewMaxHeight, minHeight: previewMinHeight }}
                 contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}
               >
                 <RenderHtml
+                  key={`lyrics-html-${activeTrack.id}-${lyricsHtmlSource.html.length}`}
                   contentWidth={contentWidth}
                   source={lyricsHtmlSource}
                   baseStyle={{ ...theme.typography.htmlBase }}
@@ -243,11 +245,13 @@ export const PlayerPreviewContent: React.FC<PlayerPreviewContentProps> = ({
             </View>
             {conductorHtmlSource ? (
               <ScrollView
+                key={`conductor-${activeTrack.id}`}
                 nestedScrollEnabled
                 style={{ maxHeight: previewMaxHeight, minHeight: previewMinHeight }}
                 contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}
               >
                 <RenderHtml
+                  key={`conductor-html-${activeTrack.id}-${conductorHtmlSource.html.length}`}
                   contentWidth={contentWidth}
                   source={conductorHtmlSource}
                   baseStyle={{ ...theme.typography.htmlBase }}
@@ -359,11 +363,13 @@ export const PlayerPreviewContent: React.FC<PlayerPreviewContentProps> = ({
             </View>
             {solfaHtmlSource ? (
               <ScrollView
+                key={`solfa-${activeTrack.id}`}
                 nestedScrollEnabled
                 style={{ maxHeight: previewMaxHeight, minHeight: previewMinHeight }}
                 contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}
               >
                 <RenderHtml
+                  key={`solfa-html-${activeTrack.id}-${solfaHtmlSource.html.length}`}
                   contentWidth={contentWidth}
                   source={solfaHtmlSource}
                   baseStyle={{ ...theme.typography.htmlBase }}

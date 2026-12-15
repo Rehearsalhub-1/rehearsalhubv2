@@ -93,7 +93,7 @@ const syncNativeQueue = async () => {
     if (!currentTrack) return;
 
     const rntpTracks = globalQueue
-      .filter(t => !!t.audioUrl || (String(t.id) === String(currentTrack.id) && !!currentTrack.audioUrl))
+      .filter(t => isPlayableUrl(t.audioUrl) || (String(t.id) === String(currentTrack.id) && isPlayableUrl(currentTrack.audioUrl)))
       .map(t => {
         if (String(t.id) === String(currentTrack.id)) {
           return formatTrackForRNTP({ ...t, audioUrl: currentTrack.audioUrl });
@@ -206,8 +206,176 @@ const formatTrackForRNTP = (track: any): Track => {
   } as any;
 };
 
+/**
+ * Sets up the native player once. A FAILED setup is never cached: previously a single
+ * failure (e.g. Android refusing to start the player while the app was in the background,
+ * such as when opened from a notification) was stored forever, so audio on that phone
+ * could never load again until the app was force-closed.
+ */
+const runPlayerSetup = async (): Promise<void> => {
+  if (isExpoGo || isPlayerSetup) return;
+  if (!setupPromise) {
+    setupPromise = (async () => {
+      let isAlreadyInitialized = false;
+      try {
+        // If this succeeds, the native player is already initialized.
+        await TrackPlayer.getState();
+        isAlreadyInitialized = true;
+      } catch {
+        isAlreadyInitialized = false;
+      }
+
+      try {
+        if (!isAlreadyInitialized) {
+          await TrackPlayer.setupPlayer();
+        }
+      } catch (e: any) {
+        const msg: string = e?.message ?? '';
+        const code: string = e?.code ?? '';
+        if (
+          !(
+            code === 'player_already_initialized' ||
+            msg.includes('already been initialized') ||
+            msg.includes('already initialized') ||
+            msg.includes('SimpleCache')
+          )
+        ) {
+          throw e;
+        }
+      }
+
+      // Native player is ready. Mark setup complete BEFORE updateOptions so a failure in
+      // lock-screen controls can never block progress polling (the "stuck at 0:00" timer).
+      isPlayerSetup = true;
+      (global as any).isPlayerSetup = true;
+
+      try {
+        await TrackPlayer.updateOptions({
+          icon: require('../../assets/icon.png'),
+          capabilities: [
+            Capability.Play,
+            Capability.Pause,
+            Capability.SkipToNext,
+            Capability.SkipToPrevious,
+            Capability.SeekTo,
+            Capability.Stop,
+          ],
+          notificationCapabilities: [
+            Capability.Play,
+            Capability.Pause,
+            Capability.SkipToNext,
+            Capability.SkipToPrevious,
+            Capability.Stop,
+          ],
+          compactCapabilities: [
+            Capability.SkipToPrevious,
+            Capability.Play,
+            Capability.Pause,
+            Capability.SkipToNext,
+          ],
+          progressUpdateEventInterval: 0.5, // update every 500ms for smooth slider
+        });
+      } catch (e) {
+        console.warn('Failed to update player options:', e);
+      }
+    })();
+    (global as any).setupPromise = setupPromise;
+  }
+
+  try {
+    await setupPromise;
+  } catch (error) {
+    // Allow the next play/retry to attempt setup again instead of failing forever
+    setupPromise = null;
+    (global as any).setupPromise = null;
+    throw error;
+  }
+};
+
 export const waitForPlayerSetup = async () => {
-  if (setupPromise) await setupPromise;
+  try {
+    await runPlayerSetup();
+  } catch (e) {
+    console.warn('[TrackPlayer] setup not ready:', e);
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Slow-network protection
+// ---------------------------------------------------------------------------
+const LOAD_STALL_TIMEOUT_MS = 20000;
+const QUEUE_FILL_DELAY_MS = 1500;
+let globalLoadWatchdog: any = null;
+let globalAutoRetriedTrackId: string | null = null;
+let globalQueueFillToken = 0;
+
+const clearLoadWatchdog = () => {
+  if (globalLoadWatchdog) {
+    clearTimeout(globalLoadWatchdog);
+    globalLoadWatchdog = null;
+  }
+};
+
+const applyNativePlaybackPrefs = async () => {
+  if (isExpoGo) return;
+  try {
+    let nativeMode = RepeatMode.Off;
+    if (globalRepeatMode === 'playlist') nativeMode = RepeatMode.Queue;
+    else if (globalRepeatMode === 'track') nativeMode = RepeatMode.Track;
+    await TrackPlayer.setRepeatMode(nativeMode);
+  } catch { }
+  if (globalPlaybackRate !== 1.0) {
+    try { await TrackPlayer.setRate(globalPlaybackRate); } catch { }
+  }
+};
+
+/** Attach the rest of the queue in the background once the selected song has started loading. */
+const scheduleNativeQueueFill = () => {
+  const token = ++globalQueueFillToken;
+  if (globalQueue.length <= 1) return;
+  setTimeout(() => {
+    if (token !== globalQueueFillToken) return; // a newer song was selected
+    syncNativeQueue();
+  }, QUEUE_FILL_DELAY_MS);
+};
+
+/**
+ * If audio is still buffering after 20s, silently rebuild the native player and try once more.
+ * If it stalls again, stop the endless spinner and show a clear "slow connection" retry message.
+ */
+const armLoadWatchdog = () => {
+  clearLoadWatchdog();
+  const target = globalCurrentTrack;
+  if (!target || !isPlayableUrl(target.audioUrl)) return;
+  const targetId = String(target.id);
+
+  globalLoadWatchdog = setTimeout(async () => {
+    globalLoadWatchdog = null;
+    if (globalIsPlaying || !globalIsLoading || globalPlaybackError) return;
+    if (!globalCurrentTrack || String(globalCurrentTrack.id) !== targetId) return;
+
+    if (globalAutoRetriedTrackId !== targetId) {
+      globalAutoRetriedTrackId = targetId;
+      try {
+        ++globalQueueFillToken; // cancel any pending queue fill
+        await TrackPlayer.reset();
+        await TrackPlayer.add([formatTrackForRNTP(target)]);
+        await applyNativePlaybackPrefs();
+        await TrackPlayer.play();
+        armLoadWatchdog();
+        scheduleNativeQueueFill();
+      } catch {
+        globalIsLoading = false;
+        globalPlaybackError = 'Audio failed to load. Tap to retry.';
+        notifySubscribers();
+      }
+      return;
+    }
+
+    globalIsLoading = false;
+    globalPlaybackError = 'Connection too slow to load this audio. Tap to retry.';
+    notifySubscribers();
+  }, LOAD_STALL_TIMEOUT_MS);
 };
 
 export const useTrackPlayer = () => {
@@ -222,106 +390,13 @@ export const useTrackPlayer = () => {
 
   useEffect(() => {
     let unmounted = false;
-
-    const setupPlayer = async () => {
-      if (isExpoGo) {
-        if (!unmounted) {
-          notifySubscribers();
-        }
-        return;
-      }
-
-      if (isPlayerSetup) {
-        if (!unmounted) {
-          notifySubscribers();
-        }
-        return;
-      }
-
-      if (setupPromise) {
-        await setupPromise;
-        if (!unmounted) {
-          notifySubscribers();
-        }
-        return;
-      }
-
-      setupPromise = (async () => {
-        let isAlreadyInitialized = false;
-        try {
-          // Attempt to get playback state. If it succeeds, player is already initialized natively.
-          await TrackPlayer.getState();
-          isAlreadyInitialized = true;
-        } catch (e) {
-          isAlreadyInitialized = false;
-        }
-
-        try {
-          if (!isAlreadyInitialized) {
-            await TrackPlayer.setupPlayer();
-          }
-        } catch (e: any) {
-          const msg: string = e?.message ?? '';
-          const code: string = e?.code ?? '';
-          if (
-            code === 'player_already_initialized' ||
-            msg.includes('already been initialized') ||
-            msg.includes('already initialized') ||
-            msg.includes('SimpleCache')
-          ) {
-
-          } else {
-            throw e;
-          }
-        }
-
-        try {
-          await TrackPlayer.updateOptions({
-
-            icon: require('../../assets/icon.png'),
-            capabilities: [
-              Capability.Play,
-              Capability.Pause,
-              Capability.SkipToNext,
-              Capability.SkipToPrevious,
-              Capability.SeekTo,
-              Capability.Stop,
-            ],
-            notificationCapabilities: [
-              Capability.Play,
-              Capability.Pause,
-              Capability.SkipToNext,
-              Capability.SkipToPrevious,
-              Capability.Stop,
-            ],
-
-            compactCapabilities: [
-              Capability.SkipToPrevious,
-              Capability.Play,
-              Capability.Pause,
-              Capability.SkipToNext,
-            ],
-            progressUpdateEventInterval: 0.5,  // update every 500ms for smooth slider
-          });
-
-          isPlayerSetup = true;
-          (global as any).isPlayerSetup = true;
-        } catch (e) {
-          console.error("Failed to update options:", e);
-        }
-      })();
-      (global as any).setupPromise = setupPromise;
-
-      try {
-        await setupPromise;
+    runPlayerSetup()
+      .then(() => {
         if (!unmounted) notifySubscribers();
-      } catch (error) {
+      })
+      .catch((error) => {
         console.error('Failed to setup TrackPlayer:', error);
-      }
-    };
-
-    setupPlayer();
-
+      });
     return () => {
       unmounted = true;
     };
@@ -336,6 +411,7 @@ export const useTrackPlayer = () => {
     if ((global as any).isChatAudio) return;
 
     if (event.type === Event.PlaybackError) {
+      clearLoadWatchdog();
       globalIsPlaying = false;
       globalIsLoading = false;
       globalIsFetching = false;
@@ -350,6 +426,8 @@ export const useTrackPlayer = () => {
         const parsedState = (state !== null && typeof state === 'object') ? (state as any).state : state;
 
         if (parsedState === State.Playing || parsedState === 'playing') {
+          clearLoadWatchdog();
+          globalAutoRetriedTrackId = null;
           globalIsPlaying = true;
           globalIsLoading = false;
           globalPlaybackError = null;
@@ -515,20 +593,32 @@ export const useTrackPlayer = () => {
     }
 
     try {
-      if (setupPromise) {
-        await setupPromise;
-      }
-
+      const previousTrack = globalCurrentTrack;
       if (track) {
+        const prevId = previousTrack?.id ? String(previousTrack.id) : null;
+        const nextId = track?.id ? String(track.id) : null;
+        if (prevId && nextId && prevId === nextId) {
+          globalCurrentTrack = { ...previousTrack, ...track };
+        } else {
+          // Switching to a different song: replace immediately so UI/lyrics never stay on the old song
+          globalCurrentTrack = track;
+          globalAutoRetriedTrackId = null;
+        }
         globalIsFetching = true;
         globalIsLoading = autoplay;
         globalPlaybackError = null;
         notifySubscribers();
+      }
 
+      // Retry setup if a previous background wake failed — never stay stuck on a rejected promise
+      await runPlayerSetup();
+
+      if (track) {
         const hasAudio = isPlayableUrl(track.audioUrl);
 
         if (!hasAudio) {
-
+          clearLoadWatchdog();
+          ++globalQueueFillToken;
           await TrackPlayer.reset();
           globalCurrentTrack = track;
           globalIsSimulating = false;
@@ -544,71 +634,53 @@ export const useTrackPlayer = () => {
 
         globalIsSimulating = false;
 
-        const currentAudio = globalCurrentTrack?.audioUrl || globalCurrentTrack?.url || globalCurrentTrack?.audioFile;
+        const currentAudio = previousTrack?.audioUrl || previousTrack?.url || previousTrack?.audioFile;
         const incomingAudio = track.audioUrl || track.url || track.audioFile;
         const isSameAudio = Boolean(currentAudio && incomingAudio && currentAudio === incomingAudio);
-        const isSameSong = isSameAudio || (!incomingAudio && globalCurrentTrack?.id && track?.id && String(globalCurrentTrack.id) === String(track.id));
-        if (isSameSong) {
-          globalCurrentTrack = { ...globalCurrentTrack, ...track }; // Seamlessly adopt the rich track metadata
-          globalIsLoading = false;
-          globalIsFetching = false;
-          notifySubscribers();
+        const isSameId = Boolean(previousTrack?.id && track?.id && String(previousTrack.id) === String(track.id));
+        const isSameSong = isSameAudio || (!incomingAudio && isSameId);
+        const nativeCurrentIdx = isSameSong
+          ? await TrackPlayer.getCurrentTrack().catch(() => null)
+          : null;
 
+        if (isSameSong && nativeCurrentIdx !== null && nativeCurrentIdx !== undefined) {
+          globalIsFetching = false;
           if (autoplay) {
             setWasPlayingIntentionally(true);
+            globalIsLoading = true;
+            globalPlaybackError = null;
+            notifySubscribers();
             await TrackPlayer.play();
-            globalIsPlaying = true;
+            const pState = await TrackPlayer.getState().catch(() => null);
+            if (pState === State.Playing || pState === 'playing') {
+              clearLoadWatchdog();
+              globalIsPlaying = true;
+              globalIsLoading = false;
+            } else {
+              armLoadWatchdog();
+            }
             notifySubscribers();
           } else {
+            clearLoadWatchdog();
             setWasPlayingIntentionally(false);
             await TrackPlayer.pause();
             globalIsPlaying = false;
+            globalIsLoading = false;
             notifySubscribers();
           }
           return; // Skip reset and adding!
         }
 
-
+        clearLoadWatchdog();
+        ++globalQueueFillToken; // cancel any pending background queue fill from an earlier song
         await TrackPlayer.reset();
 
-        if (globalQueue.length > 1) {
-
-          const rntpTracks = globalQueue
-            .filter(t => !!t.audioUrl || (String(t.id) === String(track.id) && !!track.audioUrl)) // include if it's the target track with a custom audioUrl
-            .map(t => {
-              if (String(t.id) === String(track.id)) {
-
-                return formatTrackForRNTP({ ...t, audioUrl: track.audioUrl });
-              }
-              return formatTrackForRNTP(t);
-            });
-          await TrackPlayer.add(rntpTracks);
-
-          const rntpIndex = rntpTracks.findIndex(t => String(t.id) === String(track.id));
-          if (rntpIndex > 0) {
-            await TrackPlayer.skip(rntpIndex);
-          }
-        } else {
-
-          const rntpTrack = formatTrackForRNTP(track);
-          await TrackPlayer.add([rntpTrack]);
-        }
-
-        if (!isExpoGo) {
-          try {
-            let nativeMode = RepeatMode.Off;
-            if (globalRepeatMode === 'playlist') nativeMode = RepeatMode.Queue;
-            else if (globalRepeatMode === 'track') nativeMode = RepeatMode.Track;
-            await TrackPlayer.setRepeatMode(nativeMode);
-          } catch (e) {
-            console.error('Failed to re-apply native repeat mode after reset', e);
-          }
-          if (globalPlaybackRate !== 1.0) {
-            try {
-              await TrackPlayer.setRate(globalPlaybackRate);
-            } catch (e) { }
-          }
-        }
+        // Always load ONLY the selected song first so playback begins immediately
+        // instead of preloading 30+ 10MB MP3s and skipping across them on slow mobile data.
+        const rntpTrack = formatTrackForRNTP(track);
+        await TrackPlayer.add([rntpTrack]);
+        await applyNativePlaybackPrefs();
+        scheduleNativeQueueFill();
       }
 
       if (autoplay) {
@@ -617,7 +689,9 @@ export const useTrackPlayer = () => {
         globalPlaybackError = null;
         notifySubscribers();
         await TrackPlayer.play();
+        armLoadWatchdog();
       } else {
+        clearLoadWatchdog();
         setWasPlayingIntentionally(false);
         await TrackPlayer.pause();
         globalIsPlaying = false;
@@ -627,6 +701,8 @@ export const useTrackPlayer = () => {
       try {
         const pState = await TrackPlayer.getState();
         if (pState === State.Playing || pState === 'playing') {
+          clearLoadWatchdog();
+          globalAutoRetriedTrackId = null;
           globalIsPlaying = true;
           globalIsLoading = false;
         } else if (pState === State.Ready || pState === State.Paused || pState === 'ready' || pState === 'paused') {
@@ -636,6 +712,7 @@ export const useTrackPlayer = () => {
 
       notifySubscribers();
     } catch (error) {
+      clearLoadWatchdog();
       globalIsPlaying = false;
       globalIsLoading = false;
       globalIsFetching = false;
@@ -662,7 +739,9 @@ export const useTrackPlayer = () => {
   }, [globalIsPlaying, globalIsSimulating]);
 
   const pause = useCallback(async () => {
+    clearLoadWatchdog();
     globalIsPlaying = false;
+    globalIsLoading = false;
     setWasPlayingIntentionally(false);
     notifySubscribers();
 
@@ -671,9 +750,7 @@ export const useTrackPlayer = () => {
     }
 
     try {
-      if (setupPromise) {
-        await setupPromise;
-      }
+      await runPlayerSetup();
       await TrackPlayer.pause();
     } catch (error) {
       console.error('Failed to pause track:', error);

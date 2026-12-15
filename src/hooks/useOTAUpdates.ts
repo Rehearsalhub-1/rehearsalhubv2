@@ -4,8 +4,9 @@ import * as Updates from 'expo-updates';
 import * as Sentry from '@sentry/react-native';
 
 const CHECK_INTERVAL_MS = 15 * 60 * 1000; // re-check at most every 15 min when foregrounded
-// Max time we'll wait for EAS servers before giving up silently — prevents perceived hangs
-const OTA_TIMEOUT_MS = 8_000;
+// Max time we'll wait for EAS manifest check vs downloading the ~9MB Hermes bundle on mobile data
+const OTA_CHECK_TIMEOUT_MS = 10_000;
+const OTA_FETCH_TIMEOUT_MS = 60_000;
 
 /** Wraps a promise with a timeout; resolves to null if the timeout fires first. */
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
@@ -42,14 +43,14 @@ export function useOTAUpdates(enabled = true) {
     lastCheckedAt.current = now;
 
     try {
-      const result = await withTimeout(Updates.checkForUpdateAsync(), OTA_TIMEOUT_MS);
+      const result = await withTimeout(Updates.checkForUpdateAsync(), OTA_CHECK_TIMEOUT_MS);
       if (!result) {
         console.warn('[OTA] checkForUpdateAsync timed out — skipping.');
         return;
       }
       if (result.isAvailable) {
         console.log('[OTA] New update available — downloading silently...');
-        const fetched = await withTimeout(Updates.fetchUpdateAsync(), OTA_TIMEOUT_MS);
+        const fetched = await withTimeout(Updates.fetchUpdateAsync(), OTA_FETCH_TIMEOUT_MS);
         if (!fetched) {
           console.warn('[OTA] fetchUpdateAsync timed out — will retry next foreground.');
           return;

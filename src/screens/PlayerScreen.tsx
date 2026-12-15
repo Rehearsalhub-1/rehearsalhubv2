@@ -127,15 +127,32 @@ export default function PlayerScreen({ route, navigation }: any) {
   };
 
   const paramTrack = route.params?.activeTrack;
-  const [activeTrack, setActiveTrack] = useState(paramTrack || initialTrack || fallbackTrack);
+  const [activeTrack, setActiveTrack] = useState(() => ({
+    ...fallbackTrack,
+    ...(paramTrack || initialTrack || {}),
+  }));
   const [isHydratingSong, setIsHydratingSong] = useState(false);
+  const [revalidateTick, setRevalidateTick] = useState(0);
+  const lastParamTrackRef = useRef<any>(paramTrack);
   const lastPlayedTrackIdRef = useRef<string | null>(null);
   const lastPlayedAudioUrlRef = useRef<string>('');
 
-  // Sync activeTrack when navigating with new route params
+  // Sync activeTrack when navigating with new route params (never carry old song's lyrics over)
   useEffect(() => {
-    if (paramTrack && paramTrack.id && String(paramTrack.id) !== String(activeTrack?.id)) {
-      setActiveTrack(paramTrack);
+    if (!paramTrack || !paramTrack.id) return;
+    if (String(paramTrack.id) !== String(activeTrack?.id)) {
+      lastParamTrackRef.current = paramTrack;
+      setActiveTrack({
+        ...fallbackTrack,
+        ...paramTrack,
+      });
+    } else if (paramTrack !== lastParamTrackRef.current) {
+      lastParamTrackRef.current = paramTrack;
+      setActiveTrack((prev: any) => ({
+        ...prev,
+        ...paramTrack,
+      }));
+      setRevalidateTick((t) => t + 1);
     }
   }, [paramTrack]);
 
@@ -178,95 +195,62 @@ export default function PlayerScreen({ route, navigation }: any) {
     return () => sub.remove();
   }, [handleClose]);
 
-  // Hydrate full song data from API — but only if the track is missing key
-  // fields (lyrics, solfa, audioUrl). If the rehearsal screen already passed
-  // complete data, skip the fetch entirely to avoid a redundant API call on
-  // every song tap.
-  // Per-song offline cache: saves full data to AsyncStorage so lyrics/solfas
-  // are available next time the user opens this song offline.
+  // Instant cache display + ALWAYS background-revalidate from the API (matching LyricsScreen)
+  // so updated lyrics/solfa/conductor guide on the server always replace stale list/cached copies.
   useEffect(() => {
     if (!activeTrack?.id) return;
 
+    const targetId = String(activeTrack.id);
     let active = true;
 
-    // Check if the current activeTrack already has full song fields passed from the list
-    const hasFullData = Boolean(
+    const hasInitialContent = Boolean(
       (typeof activeTrack.lyrics === 'string' && activeTrack.lyrics.trim().length > 0) ||
       (typeof activeTrack.solfa === 'string' && activeTrack.solfa.trim().length > 0) ||
       (typeof activeTrack.solfas === 'string' && activeTrack.solfas.trim().length > 0) ||
       (typeof activeTrack.conductorGuide === 'string' && activeTrack.conductorGuide.trim().length > 0)
     );
 
-    // If activeTrack is already complete, update offline cache silently and DO NOT fetch over network
-    if (hasFullData) {
-      AsyncStorage.setItem(
-        `song_cache_${activeTrack.id}`,
-        JSON.stringify({ ...activeTrack, _cachedAt: Date.now() })
-      ).catch(() => { });
+    if (!hasInitialContent) {
+      setIsHydratingSong(true);
+    } else {
       setIsHydratingSong(false);
-      return;
     }
 
-    setIsHydratingSong(true);
-
-    // Try per-song offline cache first — works with 0ms delay even with zero network
-    AsyncStorage.getItem(`song_cache_${activeTrack.id}`).then(raw => {
-      if (!active) return;
-      if (raw) {
-        try {
-          const cached = JSON.parse(raw);
-          const cacheHasContent = Boolean(
-            cached && (
-              (typeof cached.lyrics === 'string' && cached.lyrics.trim().length > 0) ||
-              (typeof cached.solfa === 'string' && cached.solfa.trim().length > 0) ||
-              (typeof cached.solfas === 'string' && cached.solfas.trim().length > 0) ||
-              (typeof cached.conductorGuide === 'string' && cached.conductorGuide.trim().length > 0)
-            )
-          );
-          if (cacheHasContent) {
-            const rawAudioUrl = cached.audioFile || cached.audioUrls?.full || cached.audioUrl;
-            const songAudioUrl = rawAudioUrl && rawAudioUrl.includes('cloudinary.com') ? optimizeAudio(rawAudioUrl) : rawAudioUrl;
-            setActiveTrack((prev: any) => ({
-              ...prev,
-              ...cached,
-              audioUrl: songAudioUrl || prev?.audioUrl,
-              lyrics: cached.lyrics !== undefined ? cached.lyrics : prev?.lyrics,
-              solfa: (cached.notation || cached.solfas || cached.solfa) ?? prev?.solfa,
-              conductorGuide: (cached.conductorGuide || cached.guide) ?? prev?.conductorGuide,
-            }));
-            setIsHydratingSong(false);
-
-            // If cached within 2 hours, skip network fetch completely.
-            // If older, revalidate silently in the background without blocking the UI!
-            if (Date.now() - (cached._cachedAt || 0) < 2 * 60 * 60 * 1000) {
-              return;
-            }
-          }
-        } catch { }
-      }
-
-      // Only fetch from API if data is genuinely missing from both memory and offline cache
-      api.songs.getById(String(activeTrack.id)).then(res => {
+    const fetchFreshFromServer = () => {
+      api.songs.getById(targetId).then(res => {
         if (!active) return;
         if (res?.success && res.data) {
           const song = res.data;
-          const rawAudioUrl = song.audioFile || song.audioUrls?.full || song.audioUrl;
-          const songAudioUrl = rawAudioUrl && rawAudioUrl.includes('cloudinary.com') ? optimizeAudio(rawAudioUrl) : rawAudioUrl;
-          const updatedTrack = {
-            ...song,
-            audioUrl: songAudioUrl || song.audioFile,
-          };
-          setActiveTrack((prev: any) => ({
-            ...prev,
-            ...updatedTrack,
-            lyrics: song.lyrics !== undefined ? song.lyrics : prev?.lyrics,
-            solfa: (song.notation || song.solfas || song.solfa) !== undefined ? (song.notation || song.solfas || song.solfa) : prev?.solfa,
-            conductorGuide: (song.conductorGuide || song.guide) !== undefined ? (song.conductorGuide || song.guide) : prev?.conductorGuide,
-          }));
-          // Save fresh data to per-song cache for offline use
+          const resolvedRemote = resolveSongAudioUrl(song);
+          const songAudioUrl = resolvedRemote && resolvedRemote.includes('cloudinary.com')
+            ? optimizeAudio(resolvedRemote)
+            : resolvedRemote;
+          setActiveTrack((prev: any) => {
+            if (!prev || String(prev.id) !== targetId) return prev;
+            const keepOfflineUri =
+              typeof prev.audioUrl === 'string' && prev.audioUrl.startsWith('file://')
+                ? prev.audioUrl
+                : prev._offlineUri;
+            return {
+              ...prev,
+              ...song,
+              audioUrl: keepOfflineUri || songAudioUrl || prev.audioUrl || '',
+              _remoteAudioUrl: songAudioUrl || prev._remoteAudioUrl,
+              lyrics: song.lyrics !== undefined ? song.lyrics : prev.lyrics,
+              solfa: (song.notation ?? song.solfas ?? song.solfa) !== undefined
+                ? (song.notation ?? song.solfas ?? song.solfa)
+                : prev.solfa,
+              conductorGuide: (song.conductorGuide ?? song.guide) !== undefined
+                ? (song.conductorGuide ?? song.guide)
+                : prev.conductorGuide,
+              comments: song.comments !== undefined ? song.comments : prev.comments,
+              notes: song.notes !== undefined ? song.notes : prev.notes,
+            };
+          });
+          // Refresh per-song offline cache with verified server data
           AsyncStorage.setItem(
-            `song_cache_${activeTrack.id}`,
-            JSON.stringify({ ...song, audioUrl: songAudioUrl, _cachedAt: Date.now() })
+            `song_cache_${targetId}`,
+            JSON.stringify({ ...song, id: targetId, audioUrl: songAudioUrl, _cachedAt: Date.now() })
           ).catch(() => { });
         }
       }).catch(err => {
@@ -276,14 +260,63 @@ export default function PlayerScreen({ route, navigation }: any) {
           setIsHydratingSong(false);
         }
       });
-    }).catch(() => {
-      if (active) setIsHydratingSong(false);
-    });
+    };
+
+    // Hydrate from per-song offline cache immediately if activeTrack lacked lyrics,
+    // then ALWAYS revalidate against the API so preview never lags behind Full Lyrics.
+    if (!hasInitialContent) {
+      AsyncStorage.getItem(`song_cache_${targetId}`).then(raw => {
+        if (!active) return;
+        if (raw) {
+          try {
+            const cached = JSON.parse(raw);
+            // Ignore any previously poisoned cache entry whose ID doesn't match targetId
+            const idMatches = !cached?.id || String(cached.id) === targetId;
+            const cacheHasContent = Boolean(
+              idMatches && cached && (
+                (typeof cached.lyrics === 'string' && cached.lyrics.trim().length > 0) ||
+                (typeof cached.solfa === 'string' && cached.solfa.trim().length > 0) ||
+                (typeof cached.solfas === 'string' && cached.solfas.trim().length > 0) ||
+                (typeof cached.conductorGuide === 'string' && cached.conductorGuide.trim().length > 0)
+              )
+            );
+            if (cacheHasContent) {
+              const resolvedCachedAudio = resolveSongAudioUrl(cached);
+              const songAudioUrl = resolvedCachedAudio && resolvedCachedAudio.includes('cloudinary.com')
+                ? optimizeAudio(resolvedCachedAudio)
+                : resolvedCachedAudio;
+              setActiveTrack((prev: any) => {
+                if (!prev || String(prev.id) !== targetId) return prev;
+                const keepOfflineUri =
+                  typeof prev.audioUrl === 'string' && prev.audioUrl.startsWith('file://')
+                    ? prev.audioUrl
+                    : prev._offlineUri;
+                return {
+                  ...prev,
+                  ...cached,
+                  id: targetId,
+                  audioUrl: keepOfflineUri || songAudioUrl || prev.audioUrl || '',
+                  lyrics: cached.lyrics ?? prev.lyrics ?? '',
+                  solfa: (cached.notation ?? cached.solfas ?? cached.solfa) ?? prev.solfa ?? '',
+                  conductorGuide: (cached.conductorGuide ?? cached.guide) ?? prev.conductorGuide ?? '',
+                };
+              });
+              setIsHydratingSong(false);
+            }
+          } catch { }
+        }
+        fetchFreshFromServer();
+      }).catch(() => {
+        fetchFreshFromServer();
+      });
+    } else {
+      fetchFreshFromServer();
+    }
 
     return () => {
       active = false;
     };
-  }, [activeTrack?.id]);
+  }, [activeTrack?.id, revalidateTick]);
 
 
   useWebSocket(
@@ -565,27 +598,37 @@ export default function PlayerScreen({ route, navigation }: any) {
     adjustLoopPointB,
   } = useTrackPlayer();
 
-  // Sync activeTrack metadata automatically when TrackPlayer advances to next/prev song
+  // Sync activeTrack metadata ONLY when TrackPlayer genuinely transitions to a new song
+  // (e.g. Next/Prev/queue advance), and NEVER carry the previous song's lyrics/solfa/guide over!
+  const prevCurrentTrackIdRef = useRef<string | null>(
+    currentTrack?.id ? String(currentTrack.id) : null
+  );
   useEffect(() => {
-    if (currentTrack && currentTrack.id) {
-      const currentId = String(currentTrack.id);
-      setActiveTrack((prev: any) => {
-        if (prev && String(prev.id) === currentId) {
-          return prev;
-        }
-        lastPlayedTrackIdRef.current = currentId;
-        lastPlayedAudioUrlRef.current = currentTrack.audioUrl || '';
-        return {
-          ...prev,
-          ...currentTrack,
-          lyrics: currentTrack.lyrics || prev?.lyrics,
-          solfa: currentTrack.solfa || currentTrack.solfas || currentTrack.notation || prev?.solfa,
-          conductorGuide: currentTrack.conductorGuide || currentTrack.guide || prev?.conductorGuide,
-          comments: currentTrack.comments || prev?.comments,
-          history: currentTrack.history || prev?.history,
-        };
-      });
-    }
+    const currentId = currentTrack?.id ? String(currentTrack.id) : null;
+    const prevObservedId = prevCurrentTrackIdRef.current;
+    prevCurrentTrackIdRef.current = currentId;
+
+    if (!currentTrack || !currentId) return;
+    // Ignore initial mount when currentTrack still points at an older playing song
+    // before play(paramTrack) runs.
+    if (prevObservedId === currentId) return;
+
+    setActiveTrack((prev: any) => {
+      if (prev && String(prev.id) === currentId) {
+        return prev;
+      }
+      lastPlayedTrackIdRef.current = currentId;
+      lastPlayedAudioUrlRef.current = currentTrack.audioUrl || '';
+      return {
+        ...fallbackTrack,
+        ...currentTrack,
+        lyrics: currentTrack.lyrics ?? '',
+        solfa: currentTrack.solfa ?? currentTrack.solfas ?? currentTrack.notation ?? '',
+        conductorGuide: currentTrack.conductorGuide ?? currentTrack.guide ?? '',
+        comments: currentTrack.comments ?? '',
+        history: currentTrack.history ?? '',
+      };
+    });
   }, [currentTrack?.id]);
 
   // Sleep Timer Countdown Interval
